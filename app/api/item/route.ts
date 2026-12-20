@@ -1,42 +1,112 @@
 import { NextRequest, NextResponse } from 'next/server'
-import kv from '@/lib/kv'
+import { ArchiveInputError, ArchiveResponseTooLargeError, ArchiveUpstreamError } from '@/lib/archive/errors'
+import { createArchiveClient, validateArchiveIdentifier } from '@/lib/archive/client'
+import { normalizeArchiveRecording } from '@/lib/archive/normalize'
+
+const noStoreHeaders = { 'Cache-Control': 'no-store' }
+
+function errorResponse(status: number, code: string, message: string) {
+  return NextResponse.json({ error: { code, message } }, { status, headers: noStoreHeaders })
+}
 
 export async function GET(req: NextRequest) {
-  const id = new URL(req.url).searchParams.get('id')
-  if (!id) return NextResponse.json({ error: 'missing id' }, { status: 400 })
-
-  const key = `arch:item:${id}`
-  const cached = await kv.get(key)
-  if (cached) return NextResponse.json(cached)
-
-  const metaRes = await fetch(`https://archive.org/metadata/${id}`)
-  const meta = await metaRes.json()
-
-  const tracks = (meta.files ?? [])
-    .filter((f: any) => /audio/.test(f.format) && /\.(mp3|ogg|flac)$/i.test(f.name))
-    .map((f: any, i: number) => ({
-      filename: f.name,
-      title: f.title || f.track || f.name,
-      track: Number(f.track) || i + 1,
-      format: f.format,
-      duration: Number(f.length) || null,
-      url: `https://archive.org/download/${id}/${encodeURIComponent(f.name)}`
-    }))
-    .sort((a: any, b: any) => a.track - b.track)
-
-  const payload = {
-    identifier: id,
-    metadata: {
-      title: meta.metadata?.title,
-      date: meta.metadata?.date,
-      venue: meta.metadata?.venue,
-      creator: meta.metadata?.creator,
-      taper: meta.metadata?.taper,
-      lineage: meta.metadata?.lineage
-    },
-    tracks
+  let id: string | null
+  try {
+    id = new URL(req.url).searchParams.get('id')
+  } catch {
+    return errorResponse(500, 'internal_error', 'Unable to process this request')
   }
 
-  await kv.set(key, payload, { ex: 60 * 60 * 24 * 7 })
-  return NextResponse.json(payload)
+  if (id === null) return errorResponse(400, 'missing_id', 'An Archive identifier is required')
+
+  let identifier: string
+  try {
+    identifier = validateArchiveIdentifier(id)
+  } catch (error) {
+    if (error instanceof ArchiveInputError) {
+      return errorResponse(400, 'invalid_id', 'The Archive identifier is invalid')
+    }
+    return errorResponse(500, 'internal_error', 'Unable to process this request')
+  }
+
+  try {
+    const metadata = await createArchiveClient().getMetadata(identifier)
+    const normalized = normalizeArchiveRecording(identifier, metadata)
+    const recording = normalized.recording
+
+    if (recording.accessStatus === 'missing') {
+      return errorResponse(404, 'not_found', 'The Archive item was not found')
+    }
+
+    const isRestricted = recording.accessStatus === 'restricted' ||
+      recording.accessStatus === 'private' ||
+      recording.accessRestrictedItem === true
+    const isUnavailable = recording.accessStatus === 'unavailable'
+    const isAmbiguous = recording.accessStatus === 'ambiguous'
+    const isRedacted = isRestricted || isUnavailable || isAmbiguous
+    const tracks = isRedacted
+      ? []
+      : normalized.tracks
+        .filter(track => track.selectedFormat !== null)
+        .map(({ title, discNumber, trackNumber, durationSeconds, order }) => ({
+          title,
+          discNumber,
+          trackNumber,
+          durationSeconds,
+          order
+        }))
+
+    const availability = isUnavailable
+      ? 'unavailable'
+      : isRestricted
+        ? 'restricted'
+        : isAmbiguous
+          ? 'ambiguous'
+          : recording.accessStatus === 'stream_only' || recording.collectionStreamOnly
+            ? 'stream_only'
+            : tracks.length === 0
+              ? 'no_compatible_audio'
+              : 'unverified'
+
+    const safeRecording = isRedacted
+      ? { identifier: recording.identifier, itemUrl: recording.itemUrl }
+      : {
+        identifier: recording.identifier,
+        title: recording.title,
+        artist: recording.artist,
+        date: recording.concertDate,
+        venue: recording.venue,
+        location: recording.location,
+        source: recording.source,
+        attribution: recording.attribution,
+        itemUrl: recording.itemUrl
+      }
+
+    return NextResponse.json(
+      { recording: safeRecording, availability, tracks },
+      { headers: noStoreHeaders }
+    )
+  } catch (error) {
+    if (error instanceof ArchiveUpstreamError) {
+      if (error.status === 404) {
+        return errorResponse(404, 'not_found', 'The Archive item was not found')
+      }
+      if (error.code === 'timeout') {
+        return errorResponse(504, 'archive_timeout', 'The Archive request timed out')
+      }
+      if (
+        error.code === 'rate_limited' ||
+        error.code === 'network' ||
+        (error.code === 'upstream_http' && error.status !== undefined && error.status >= 500)
+      ) {
+        return errorResponse(503, 'archive_unavailable', 'The Archive service is temporarily unavailable')
+      }
+      return errorResponse(502, 'invalid_archive_response', 'The Archive returned an invalid response')
+    }
+
+    if (error instanceof ArchiveResponseTooLargeError) {
+      return errorResponse(502, 'invalid_archive_response', 'The Archive returned an invalid response')
+    }
+    return errorResponse(500, 'internal_error', 'Unable to process this request')
+  }
 }
