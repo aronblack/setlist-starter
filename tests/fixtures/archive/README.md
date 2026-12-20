@@ -1,0 +1,9 @@
+# Archive Capture Fixtures
+
+The full `archive-cornell.json`, `archive-soundboard.json`, and `archive-winterland-search.json` files are supplied captured public Archive JSON and remain unchanged. Their source endpoints are `https://archive.org/metadata/gd1977-05-08.137572.mtx-2aud.dusborne.flac16`, `https://archive.org/metadata/gd66-10-07.sbd.unknown.14102.sbeok.shnf`, and the Archive Advanced Search endpoint (`https://archive.org/advancedsearch.php`) for `collection:GratefulDead AND date:1978-12-31`.
+
+The `*.compact.json` files are local extracts of those captures for deterministic tests. They are evidence from the supplied captures, not live queries and not a claim about current availability. The Cornell compact fixture faithfully preserves all 66 captured audio records (22 FLAC originals, 22 MP3 derivatives, and 22 Ogg derivatives), including the exact relevant fields and omissions, with provenance at `https://archive.org/metadata/gd1977-05-08.137572.mtx-2aud.dusborne.flac16`. The full Cornell original captures remain unchanged. Soundboard retains its three private SHN originals and the captured MP3/Ogg links and track-1 durations. Winterland keeps the captured response header and `numFound: 16` / `start: 0` shape with three of the captured documents; the complete 16-document list remains in the unchanged full capture.
+
+Compact files omit infrastructure fields, checksums, unrelated image/review/user data, and non-audio derivatives not needed for the tested behavior. The compact Cornell file omits AFPK rows; AFPK and other non-audio exclusion is also covered by a small synthetic test row. The compact fixture does not establish rights or playback permission.
+
+Explicit-lineage track IDs use `[recording identifier, exact original filename]`. Changing identity from prior synthetic grouping matters only if normalized tracks have already been persisted; this project has no stored-track migration in this assignment.

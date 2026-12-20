@@ -1,0 +1,53 @@
+{
+  "metadata": {
+    "identifier": "gd66-10-07.sbd.unknown.14102.sbeok.shnf",
+    "collection": ["GratefulDead", "etree", "stream_only"],
+    "access-restricted-item": "true"
+  },
+  "files": [
+    { "name": "gd1966-10-07t01.shn", "source": "original", "length": "216.35", "private": "true" },
+    { "name": "gd1966-10-07t02.shn", "source": "original", "private": "true" },
+    { "name": "gd1966-10-07t03.shn", "source": "original", "private": "true" },
+    {
+      "name": "gd1966-10-07t01.mp3",
+      "source": "derivative",
+      "title": "Cream Puff War",
+      "track": "1",
+      "length": "05:39",
+      "original": "gd1966-10-07t01.shn"
+    },
+    {
+      "name": "gd1966-10-07t02.mp3",
+      "source": "derivative",
+      "title": "Good Morning Little Schoolgirl",
+      "length": "10:23",
+      "original": "gd1966-10-07t02.shn"
+    },
+    {
+      "name": "gd1966-10-07t03.mp3",
+      "source": "derivative",
+      "title": "Stealin'",
+      "length": "02:59",
+      "original": "gd1966-10-07t03.shn"
+    },
+    {
+      "name": "gd1966-10-07t01.ogg",
+      "source": "derivative",
+      "format": "Ogg Vorbis",
+      "original": "gd1966-10-07t01.shn",
+      "length": "339.24"
+    },
+    {
+      "name": "gd1966-10-07t02.ogg",
+      "source": "derivative",
+      "format": "Ogg Vorbis",
+      "original": "gd1966-10-07t02.shn"
+    },
+    {
+      "name": "gd1966-10-07t03.ogg",
+      "source": "derivative",
+      "format": "Ogg Vorbis",
+      "original": "gd1966-10-07t03.shn"
+    }
+  ]
+}

@@ -45,6 +45,9 @@ export interface NormalizedArchiveRecording {
   location: string | null
   source: string | null
   collectionInfo: readonly string[]
+  // Item-level Archive evidence is descriptive and does not authorize track playback.
+  collectionStreamOnly: boolean
+  accessRestrictedItem: boolean | null
   attribution: string | null
   itemUrl: string | null
   accessStatus: ArchiveAccessStatus
@@ -59,9 +62,12 @@ export interface NormalizedArchiveTrack {
   discNumber: number | null
   trackNumber: number | null
   durationSeconds: number | null
-  selectedFormat: ArchiveAudioFormat
+  selectedFormat: ArchiveAudioFormat | null
   playbackUrl: string | null
   originalFilename: string
+  selectedFilename: string | null
+  originalFilePrivate: boolean | null
+  selectedFilePrivate: boolean | null
   order: number
   playbackEligibility: ArchiveEligibility
   downloadEligibility: ArchiveEligibility

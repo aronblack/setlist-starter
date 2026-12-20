@@ -91,6 +91,8 @@ describe('normalizeArchiveRecording', () => {
       location: 'Ithaca, NY',
       source: 'Audience',
       collectionInfo: ['GratefulDead'],
+      collectionStreamOnly: false,
+      accessRestrictedItem: null,
       attribution: 'Synthetic attribution',
       itemUrl: `https://archive.org/details/${identifier}`,
       accessStatus: 'public',
@@ -137,14 +139,16 @@ describe('normalizeArchiveRecording', () => {
     expect(normalizeArchiveRecording(identifier, response).tracks[0].playbackUrl).toBeNull()
   })
 
-  it('keeps unsupported audio metadata but marks its playback ineligible', () => {
+  it('keeps unsupported audio identity without selecting an incompatible variant', () => {
     const normalized = normalizeArchiveRecording(identifier, metadataResponse({
       metadata: { access_status: 'public' },
       files: [{ name: 'track.wav', length: 60 }]
     }))
 
     expect(normalized.tracks).toMatchObject([{
-      selectedFormat: 'other',
+      selectedFormat: null,
+      selectedFilename: null,
+      durationSeconds: null,
       playbackEligibility: 'ineligible',
       playbackUrl: null
     }])
@@ -210,6 +214,116 @@ describe('normalizeArchiveRecording', () => {
     expect(new Set(first.map(track => track.id)).size).toBe(first.length)
   })
 
+  it('orders sN tN filenames by set and track without treating the set as a disc', () => {
+    const files = [
+      { name: 'gd77-05-08s2t02.flac', source: 'original' },
+      { name: 'gd77-05-08s1t02.flac', source: 'original' },
+      { name: 'gd77-05-08s2t01.flac', source: 'original' },
+      { name: 'gd77-05-08s1t01.flac', source: 'original', track: '01' },
+      { name: 'gd77-05-08s3t02.flac', source: 'original', track: '01' }
+    ]
+    const forward = normalizeArchiveRecording(identifier, metadataResponse({ metadata: {}, files })).tracks
+    const shuffled = normalizeArchiveRecording(identifier, metadataResponse({
+      metadata: {},
+      files: [files[2], files[0], files[4], files[3], files[1]]
+    })).tracks
+
+    expect(forward.map(track => track.originalFilename)).toEqual([
+      'gd77-05-08s1t01.flac',
+      'gd77-05-08s1t02.flac',
+      'gd77-05-08s2t01.flac',
+      'gd77-05-08s2t02.flac',
+      'gd77-05-08s3t02.flac'
+    ])
+    expect(forward.map(track => track.discNumber)).toEqual([null, null, null, null, null])
+    expect(forward.map(track => track.trackNumber)).toEqual([1, 2, 1, 2, 1])
+    expect(forward).toEqual(shuffled)
+  })
+
+  it('keeps unresolved, malformed, unknown-source, and conflicting original references standalone', () => {
+    const files = [
+      { name: 'target.flac', source: 'original', title: 'Same', track: '1', length: 100 },
+      { name: 'target.mp3', title: 'Same', track: '1', length: 100, original: 'missing.flac' },
+      { name: 'bad.flac', source: 'original', title: 'Same', track: '1', length: 100 },
+      { name: 'bad.mp3', title: 'Same', track: '1', length: 100, original: { filename: 'bad.flac' } },
+      { name: 'unknown.flac', source: 'original', title: 'Same', track: '1', length: 100 },
+      { name: 'unknown.mp3', source: 'unknown', title: 'Same', track: '1', length: 100, original: 'unknown.flac' },
+      { name: 'conflict.flac', source: 'original', title: 'Same', track: '1', length: 100 },
+      { name: 'conflict.flac', source: 'original', title: 'Conflicting', track: '1', length: 100 },
+      { name: 'conflict.mp3', title: 'Same', track: '1', length: 100, original: 'conflict.flac' }
+    ]
+    const forward = normalizeArchiveRecording(identifier, metadataResponse({ metadata: {}, files })).tracks
+    const reversed = normalizeArchiveRecording(identifier, metadataResponse({
+      metadata: {},
+      files: [...files].reverse()
+    })).tracks
+
+    expect(forward).toHaveLength(9)
+    expect(forward).toEqual(reversed)
+    expect(new Set(forward.map(track => track.id)).size).toBe(9)
+    expect(forward.filter(track => ['target.flac', 'target.mp3'].includes(track.originalFilename))).toHaveLength(2)
+    expect(forward.filter(track => ['bad.flac', 'bad.mp3'].includes(track.originalFilename))).toHaveLength(2)
+    expect(forward.filter(track => ['unknown.flac', 'unknown.mp3'].includes(track.originalFilename))).toHaveLength(2)
+    expect(forward.filter(track => track.originalFilename === 'conflict.mp3')).toHaveLength(1)
+  })
+
+  it('inherits reliable logical metadata from a directly linked derivative when the original is missing it', () => {
+    const normalized = normalizeArchiveRecording(identifier, metadataResponse({
+      metadata: {},
+      files: [
+        { name: 'root.flac', source: 'original', track: null },
+        { name: 'derivative.mp3', source: 'derivative', original: 'root.flac', title: 'Derivative Title', track: '7', length: '123' }
+      ]
+    }), { compatibleFormats: ['mp3'] })
+
+    expect(normalized.tracks).toMatchObject([{
+      title: 'Derivative Title',
+      trackNumber: 7,
+      selectedFilename: 'derivative.mp3',
+      selectedFormat: 'mp3',
+      durationSeconds: 123,
+      playbackUrl: null
+    }])
+  })
+
+  it('uses a consistent linked derivative title when the original title is missing', () => {
+    const normalized = normalizeArchiveRecording(identifier, metadataResponse({
+      metadata: {},
+      files: [
+        { name: 'root.shn', source: 'original' },
+        { name: 'track.mp3', source: 'derivative', original: 'root.shn', title: 'Verified Song', track: '1', length: '123' }
+      ]
+    }), { compatibleFormats: ['mp3'] })
+
+    expect(normalized.tracks).toMatchObject([{
+      title: 'Verified Song',
+      trackNumber: 1,
+      selectedFilename: 'track.mp3',
+      selectedFormat: 'mp3',
+      durationSeconds: 123,
+      playbackUrl: null
+    }])
+  })
+
+  it('does not choose a title when validated lineage members conflict', () => {
+    const normalized = normalizeArchiveRecording(identifier, metadataResponse({
+      metadata: {},
+      files: [
+        { name: 'root.shn', source: 'original', title: 'Original Title', track: '1' },
+        { name: 'track.mp3', source: 'derivative', original: 'root.shn', title: 'Different Title', track: '2', length: '123' }
+      ]
+    }), { compatibleFormats: ['mp3'] })
+
+    expect(normalized.tracks).toMatchObject([{
+      title: null,
+      trackNumber: null,
+      selectedFilename: 'track.mp3',
+      selectedFormat: 'mp3',
+      durationSeconds: 123,
+      playbackUrl: null
+    }])
+  })
+
   it('keeps same-stem files separate when metadata does not corroborate identity', () => {
     const normalized = normalizeArchiveRecording(identifier, metadataResponse({
       metadata: {},
@@ -266,9 +380,34 @@ describe('normalizeArchiveRecording', () => {
       metadata: {},
       files: [...files].reverse()
     }))
+    const shuffled = normalizeArchiveRecording(identifier, metadataResponse({
+      metadata: {},
+      files: [files[2], files[0], files[1]]
+    }))
 
     expect(normalized.tracks).toHaveLength(2)
     expect(normalized.tracks).toEqual(reversed.tracks)
+    expect(normalized.tracks).toEqual(shuffled.tracks)
+  })
+
+  it('keeps derivative cycles standalone with distinct stable IDs', () => {
+    const files = [
+      { name: 'cycle.mp3', source: 'derivative', original: 'cycle.ogg', title: 'Same', track: '1', length: 100 },
+      { name: 'cycle.ogg', source: 'derivative', original: 'cycle.flac', title: 'Same', track: '1', length: 100 },
+      { name: 'cycle.flac', source: 'derivative', original: 'cycle.mp3', title: 'Same', track: '1', length: 100 }
+    ]
+    const forward = normalizeArchiveRecording(identifier, metadataResponse({ metadata: {}, files })).tracks
+    const reversed = normalizeArchiveRecording(identifier, metadataResponse({
+      metadata: {},
+      files: [...files].reverse()
+    })).tracks
+
+    expect(forward).toHaveLength(3)
+    expect(forward).toEqual(reversed)
+    expect(new Set(forward.map(track => track.id)).size).toBe(3)
+    expect(forward.map(track => track.originalFilename).sort()).toEqual([
+      'cycle.flac', 'cycle.mp3', 'cycle.ogg'
+    ])
   })
 
   it('preserves filename whitespace and encodes the exact name as one URL segment', () => {

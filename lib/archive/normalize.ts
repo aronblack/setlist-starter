@@ -247,13 +247,18 @@ function readPositiveInteger(value: unknown): number | null {
 function readTrackNumbers(file: ArchiveFile, filename: string) {
   let discNumber = readPositiveInteger(file.disc)
   let trackNumber = readPositiveInteger(file.track)
+  let setNumber: number | null = null
   const filenameNumbers = /(?:^|[^a-z0-9])d(\d+)[-_ ]?t(\d+)(?:[^0-9]|$)/i.exec(filename)
+  const filenameSetNumbers = /s(\d+)[-_ ]?t(\d+)(?:[^0-9]|$)/i.exec(filename)
 
   if (filenameNumbers) {
     discNumber ??= readPositiveInteger(filenameNumbers[1])
     trackNumber ??= readPositiveInteger(filenameNumbers[2])
+  } else if (filenameSetNumbers) {
+    setNumber = readPositiveInteger(filenameSetNumbers[1])
+    trackNumber ??= readPositiveInteger(filenameSetNumbers[2])
   }
-  return { discNumber, trackNumber }
+  return { discNumber, setNumber, trackNumber }
 }
 
 function compareNullableNumber(left: number | null, right: number | null): number {
@@ -276,20 +281,6 @@ function isBrowserAudioFormat(format: ArchiveAudioFormat): format is BrowserAudi
   return format === 'mp3' || format === 'ogg' || format === 'flac'
 }
 
-function chooseFile<T extends { format: ArchiveAudioFormat; filename: string }>(
-  files: T[],
-  compatibleFormats: readonly BrowserAudioFormat[]
-): T {
-  const compatible = files.filter(file =>
-    isBrowserAudioFormat(file.format) && compatibleFormats.includes(file.format)
-  )
-  const choices = compatible.length > 0 ? compatible : files
-  return choices.sort((left, right) => {
-    const formatOrder = FORMAT_PRIORITY.indexOf(left.format) - FORMAT_PRIORITY.indexOf(right.format)
-    return formatOrder || compareText(left.filename, right.filename)
-  })[0]
-}
-
 function normalizeTracks(
   files: ArchiveFile[],
   identifier: string,
@@ -302,10 +293,16 @@ function normalizeTracks(
     stem: string
     format: ArchiveAudioFormat
     discNumber: number | null
+    setNumber: number | null
+    explicitTrackNumber: number | null
     trackNumber: number | null
     title: string | null
     normalizedTitle: string | null
     durationSeconds: number | null
+    source: string | null
+    originalReference: string | null
+    hasOriginalReference: boolean
+    filePrivate: boolean | null
     identity: string
     duplicateKey: string
   }
@@ -317,12 +314,18 @@ function normalizeTracks(
     const audioFile = getAudioFile(file)
     if (!audioFile) continue
     const format = formatForExtension(audioFile.extension)
-    const { discNumber, trackNumber } = readTrackNumbers(file, audioFile.filename)
+    const { discNumber, setNumber, trackNumber } = readTrackNumbers(file, audioFile.filename)
+    const explicitTrackNumber = readPositiveInteger(file.track)
     const title = readString(file.title)
     const normalizedTitle = title?.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase() || null
     const durationSeconds = parseArchiveDuration(file.length)
-    const identity = JSON.stringify([audioFile.filename, discNumber, trackNumber, title, durationSeconds])
-    const duplicateKey = JSON.stringify([audioFile.filename, discNumber, trackNumber, title, durationSeconds])
+    const source = typeof file.source === 'string' ? file.source : null
+    const hasOriginalReference = Object.prototype.hasOwnProperty.call(file, 'original')
+    const originalReference = typeof file.original === 'string' ? file.original : null
+    const privateEvidence = parseBooleanEvidence(file.private)
+    const filePrivate = privateEvidence === true || privateEvidence === false ? privateEvidence : null
+    const identity = JSON.stringify([audioFile.filename, discNumber, trackNumber, title, durationSeconds, source, originalReference, filePrivate])
+    const duplicateKey = JSON.stringify(file)
     if (!candidates.has(duplicateKey)) {
       candidates.set(duplicateKey, {
         file,
@@ -330,10 +333,16 @@ function normalizeTracks(
         stem: audioFile.stem,
         format,
         discNumber,
+        setNumber,
+        explicitTrackNumber,
         trackNumber,
         title,
         normalizedTitle,
         durationSeconds,
+        source,
+        originalReference,
+        hasOriginalReference,
+        filePrivate,
         identity,
         duplicateKey
       })
@@ -341,14 +350,7 @@ function normalizeTracks(
   }
 
   const orderedCandidates = Array.from(candidates.values()).sort((left, right) =>
-    compareNullableText(left.normalizedTitle, right.normalizedTitle) ||
-    compareNullableNumber(left.discNumber, right.discNumber) ||
-    compareNullableNumber(left.trackNumber, right.trackNumber) ||
-    compareNullableNumber(left.durationSeconds, right.durationSeconds) ||
-    compareText(left.identity, right.identity) ||
-    (FORMAT_PRIORITY.indexOf(left.format) - FORMAT_PRIORITY.indexOf(right.format)) ||
-    compareText(left.filename, right.filename) ||
-    compareText(left.duplicateKey, right.duplicateKey)
+    compareText(left.identity, right.identity) || compareText(left.duplicateKey, right.duplicateKey)
   )
 
   function compatible(left: Candidate, right: Candidate): boolean {
@@ -367,32 +369,128 @@ function normalizeTracks(
     return sameTrackNumbers || sameTitleAndDuration
   }
 
-  const groups: Candidate[][] = []
-  for (const candidate of orderedCandidates) {
-    const matchingGroups = groups.filter(group =>
-      group[0].stem === candidate.stem && group.every(member => compatible(candidate, member))
-    )
-    if (matchingGroups.length === 1) matchingGroups[0].push(candidate)
-    else groups.push([candidate])
+  type TrackGroup = { root: Candidate | null; members: Candidate[]; validatedLineage: boolean }
+  const groups: TrackGroup[] = []
+  const assigned = new Set<Candidate>()
+  const originalsByName = new Map<string, Candidate[]>()
+
+  for (const candidate of orderedCandidates.filter(item => item.source === 'original')) {
+    const matches = originalsByName.get(candidate.filename) ?? []
+    matches.push(candidate)
+    originalsByName.set(candidate.filename, matches)
+    groups.push({ root: candidate, members: [candidate], validatedLineage: true })
+    assigned.add(candidate)
   }
 
+  for (const candidate of orderedCandidates.filter(item => item.source === 'derivative' && item.hasOriginalReference)) {
+    const reference = candidate.originalReference
+    const targets = reference && isSafeFilename(reference) ? originalsByName.get(reference) ?? [] : []
+    if (targets.length === 1) {
+      const target = targets[0]
+      const group = groups.find(item => item.root === target)
+      group?.members.push(candidate)
+      if (group) assigned.add(candidate)
+    }
+    if (!assigned.has(candidate)) {
+      groups.push({ root: null, members: [candidate], validatedLineage: false })
+      assigned.add(candidate)
+    }
+  }
+
+  const fallbackCandidates = orderedCandidates.filter(candidate => {
+    if (assigned.has(candidate) || candidate.source === 'original') return false
+    return !candidate.hasOriginalReference && (candidate.source === null || candidate.source !== 'derivative')
+  }).sort((left, right) =>
+    compareNullableText(left.normalizedTitle, right.normalizedTitle) ||
+    compareNullableNumber(left.discNumber, right.discNumber) ||
+    compareNullableNumber(left.setNumber, right.setNumber) ||
+    compareNullableNumber(left.trackNumber, right.trackNumber) ||
+    compareNullableNumber(left.durationSeconds, right.durationSeconds) ||
+    compareText(left.identity, right.identity) || compareText(left.duplicateKey, right.duplicateKey)
+  )
+  for (const candidate of orderedCandidates) {
+    if (assigned.has(candidate) || candidate.source === 'original' || fallbackCandidates.includes(candidate)) continue
+    groups.push({ root: null, members: [candidate], validatedLineage: false })
+    assigned.add(candidate)
+  }
+  const fallbackGroups: Candidate[][] = []
+  for (const candidate of fallbackCandidates) {
+    const matches = fallbackGroups.filter(group =>
+      group[0].stem === candidate.stem && group.every(member => compatible(candidate, member))
+    )
+    if (matches.length === 1) matches[0].push(candidate)
+    else fallbackGroups.push([candidate])
+  }
+
+  for (const fallbackGroup of fallbackGroups) {
+    const matchingLineageGroups = groups.filter(group =>
+      group.root !== null && group.members.some(member => member.stem === fallbackGroup[0].stem) &&
+      fallbackGroup.every(candidate => group.members.every(member => compatible(candidate, member)))
+    )
+    if (matchingLineageGroups.length === 1) {
+      matchingLineageGroups[0].members.push(...fallbackGroup)
+    } else {
+      groups.push({ root: null, members: fallbackGroup, validatedLineage: false })
+    }
+  }
+
+  const setNumbersByTrackId = new Map<string, number | null>()
   const tracks = groups.map(group => {
-    const selected = chooseFile(group, compatibleFormats)
-    const formatAllowed = isBrowserAudioFormat(selected.format) && compatibleFormats.includes(selected.format)
+    const selectable = group.members.filter(candidate =>
+      candidate.filePrivate !== true && isBrowserAudioFormat(candidate.format) &&
+      compatibleFormats.includes(candidate.format)
+    )
+    selectable.sort((left, right) =>
+      FORMAT_PRIORITY.indexOf(left.format) - FORMAT_PRIORITY.indexOf(right.format) ||
+      compareText(left.filename, right.filename) || compareText(left.identity, right.identity)
+    )
+    const selected = selectable[0] ?? null
+    const representative = selected ?? group.root ?? group.members[0]
+    const formatAllowed = selected !== null
     const accessPlayback = eligibilityForAccess(accessStatus, 'playback')
     const playbackEligibility = accessPlayback === 'ineligible' || !formatAllowed ? 'ineligible' : 'unknown'
-    const groupIdentity = group.map(candidate => candidate.identity).sort(compareText)
+    const identity = group.root?.filename ?? representative.filename
+    const duplicateOriginals = group.root
+      ? originalsByName.get(group.root.filename)?.length !== 1
+      : false
+    const id = group.validatedLineage && !duplicateOriginals
+      ? JSON.stringify([identifier, group.root?.filename])
+      : JSON.stringify([identifier, group.members.map(candidate => candidate.identity).sort(compareText)])
+    setNumbersByTrackId.set(id, representative.setNumber)
+    const knownTitles = group.members.flatMap(candidate =>
+      candidate.title && candidate.normalizedTitle
+        ? [{ title: candidate.title, normalizedTitle: candidate.normalizedTitle }]
+        : []
+    )
+    const distinctTitles = new Set(knownTitles.map(candidate => candidate.normalizedTitle))
+    const logicalTitle = distinctTitles.size === 1
+      ? group.root?.title ?? knownTitles.map(candidate => candidate.title).sort(compareText)[0] ?? null
+      : null
+    const explicitTrackNumbers = new Set(group.members.flatMap(candidate =>
+      candidate.explicitTrackNumber === null ? [] : [candidate.explicitTrackNumber]
+    ))
+    const inferredTrackNumbers = new Set(group.members.flatMap(candidate =>
+      candidate.trackNumber === null ? [] : [candidate.trackNumber]
+    ))
+    const logicalTrackNumber = explicitTrackNumbers.size === 1
+      ? Array.from(explicitTrackNumbers)[0]
+      : explicitTrackNumbers.size > 1 || inferredTrackNumbers.size > 1
+        ? null
+        : Array.from(inferredTrackNumbers)[0] ?? null
 
     return {
-      id: JSON.stringify([identifier, groupIdentity]),
+      id,
       recordingId: identifier,
-      title: selected.title,
-      discNumber: selected.discNumber,
-      trackNumber: selected.trackNumber,
-      durationSeconds: selected.durationSeconds,
-      selectedFormat: selected.format,
+      title: group.validatedLineage ? logicalTitle : representative.title,
+      discNumber: representative.discNumber,
+      trackNumber: group.validatedLineage ? logicalTrackNumber : representative.trackNumber,
+      durationSeconds: selected?.durationSeconds ?? null,
+      selectedFormat: selected?.format ?? null,
       playbackUrl: null,
-      originalFilename: selected.filename,
+      originalFilename: group.root?.filename ?? identity,
+      selectedFilename: selected?.filename ?? null,
+      originalFilePrivate: group.root?.filePrivate ?? null,
+      selectedFilePrivate: selected?.filePrivate ?? null,
       order: 0,
       playbackEligibility,
       downloadEligibility: eligibilityForAccess(accessStatus, 'download')
@@ -401,6 +499,7 @@ function normalizeTracks(
 
   tracks.sort((left, right) =>
     compareNullableNumber(left.discNumber, right.discNumber) ||
+    compareNullableNumber(setNumbersByTrackId.get(left.id) ?? null, setNumbersByTrackId.get(right.id) ?? null) ||
     compareNullableNumber(left.trackNumber, right.trackNumber) ||
     compareText(left.originalFilename, right.originalFilename) ||
     compareText(left.id, right.id)
@@ -419,6 +518,8 @@ export function normalizeArchiveRecording(
   const metadata: Record<string, unknown> = isRecord(root.metadata) ? root.metadata : {}
   const lookupStatus = options.lookupStatus ?? 'unknown'
   const accessStatus = classifyAccess(metadata, lookupStatus)
+  const collectionInfo = readCollectionInfo(metadata.collection)
+  const accessRestrictedEvidence = parseBooleanEvidence(metadata['access-restricted-item'])
   const files = Array.isArray(root.files) ? root.files.filter(isRecord) : []
   const recordingPlaybackEligibility = eligibilityForAccess(accessStatus, 'playback')
 
@@ -431,7 +532,11 @@ export function normalizeArchiveRecording(
       venue: readFirstString(metadata, ['venue']),
       location: readFirstString(metadata, ['location']),
       source: readFirstString(metadata, ['source']),
-      collectionInfo: readCollectionInfo(metadata.collection),
+      collectionInfo,
+      collectionStreamOnly: collectionInfo.includes('stream_only'),
+      accessRestrictedItem: accessRestrictedEvidence === true || accessRestrictedEvidence === false
+        ? accessRestrictedEvidence
+        : null,
       attribution: readFirstString(metadata, ['attribution']),
       itemUrl: buildArchiveItemUrl(safeIdentifier),
       accessStatus,

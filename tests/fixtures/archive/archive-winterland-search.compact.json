@@ -1,0 +1,35 @@
+{
+  "responseHeader": {
+    "status": 0,
+    "QTime": 100,
+    "params": {
+      "query": "collection:GratefulDead AND date:[1978-12-31T00\\:00\\:00Z TO 1978-12-31T23\\:59\\:59Z]",
+      "qin": "collection:GratefulDead AND date:1978-12-31",
+      "fields": "identifier,title,source",
+      "wt": "json",
+      "rows": 50,
+      "start": 0
+    }
+  },
+  "response": {
+    "numFound": 16,
+    "start": 0,
+    "docs": [
+      {
+        "identifier": "gd1978-12-31.151330.Betty.Board.Anon.Noel.t-flac16",
+        "source": "Source: SBD Reel Master > Beta tape > Beta VCR > PCM",
+        "title": "Grateful Dead Live at Winterland Arena on 1978-12-31"
+      },
+      {
+        "identifier": "gd1978-12-31.150571.akg.koda.miller.flac16",
+        "source": "AKG 414 (Omni) > Cassette Master (Nakamichi 550/Maxell UDXLI)",
+        "title": "Grateful Dead Live at Winterland Arena on 1978-12-31"
+      },
+      {
+        "identifier": "gd78-12-31.sbd.ashley.1667.sbeok.shnf",
+        "source": "Soundboard",
+        "title": "Grateful Dead Live at Winterland Arena on 1978-12-31"
+      }
+    ]
+  }
+}
