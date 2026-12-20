@@ -1,23 +1,23 @@
-// lib/supabaseServer.ts
+import 'server-only'
 import { cookies } from 'next/headers'
-import { createRouteHandlerClient } from '@supabase/auth-helpers-nextjs'
-import { createClient } from '@supabase/supabase-js'
+import { createServerClient } from '@supabase/ssr'
 
-// 1) User-scoped client (honors RLS; reads user from cookies)
-export function getSupabaseUser() {
-  return createRouteHandlerClient({ cookies })
-}
-
-// 2) Admin client (SERVICE ROLE) — bypasses RLS, server-only
-export function getSupabaseAdmin() {
+// User-scoped client for Route Handlers (cookie-backed authentication, honors RLS).
+export async function getSupabaseUser() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE
-  if (!url || !key) throw new Error('Missing SUPABASE_SERVICE_ROLE or NEXT_PUBLIC_SUPABASE_URL')
-  return createClient(url, key, { auth: { persistSession: false } })
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  if (!url || !key) throw new Error('Authentication is not configured')
+
+  const cookieStore = await cookies()
+  return createServerClient(url, key, {
+    cookies: {
+      getAll: () => cookieStore.getAll(),
+      setAll: (cookiesToSet) => {
+        // Route handlers must allow writes so OAuth and magic-link sessions persist.
+        cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options))
+      },
+    },
+  })
 }
 
-// Add this export to match existing imports
 export const supabaseServer = getSupabaseUser
-
-// Ensure this file has no other createClient calls at top-level
-export { } // keep as module

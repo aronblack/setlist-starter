@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { kv } from '@vercel/kv'
+import kv from '@/lib/kv'
 
 export async function GET(req: NextRequest) {
   const id = new URL(req.url).searchParams.get('id')
