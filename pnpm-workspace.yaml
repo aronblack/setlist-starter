@@ -1,0 +1,7 @@
+allowBuilds:
+  unrs-resolver: true
+
+# Temporary transitive security patches until upstream updates their ranges.
+overrides:
+  source-map-js@1.2.1: 1.2.2
+  semver@6.3.1: 6.3.2

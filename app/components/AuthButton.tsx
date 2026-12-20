@@ -1,35 +1,52 @@
 'use client'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { supabaseBrowser } from '@/lib/supabaseBrowser'
+import { getSupabaseBrowser } from '@/lib/supabaseBrowser'
 
 export default function AuthButton() {
   const [email, setEmail] = useState<string | null>(null)
+  const [error, setError] = useState(false)
 
   useEffect(() => {
-    let unsub: any
-    const load = async () => {
-      const { data } = await supabaseBrowser.auth.getUser()
-      setEmail(data.user?.email ?? null)
-      const { data: sub } = supabaseBrowser.auth.onAuthStateChange((_e, session) => {
-        setEmail(session?.user?.email ?? null)
+    let mounted = true
+    try {
+      const supabase = getSupabaseBrowser()
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (mounted) setEmail(session?.user?.email ?? null)
       })
-      unsub = sub.subscription
+
+      void supabase.auth.getUser().then(({ data }) => {
+        if (mounted) setEmail(data.user?.email ?? null)
+      }).catch(() => {
+        if (mounted) setEmail(null)
+      })
+
+      return () => {
+        mounted = false
+        subscription.unsubscribe()
+      }
+    } catch {
+      // Anonymous browsing remains possible without configured authentication.
+      return () => { mounted = false }
     }
-    load()
-    return () => unsub?.unsubscribe?.()
   }, [])
 
   const signOut = async () => {
-    await supabaseBrowser.auth.signOut()
-    location.reload()
+    try {
+      const { error } = await getSupabaseBrowser().auth.signOut()
+      if (error) setError(true)
+      else window.location.reload()
+    } catch {
+      setError(true)
+    }
   }
 
-  if (!email) return <Link href="/login" className="btn">Login</Link>
+  if (!email) return <Link href='/login' className='btn'>Login</Link>
   return (
-    <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+    <div className='row' style={{ gap: 8, alignItems: 'center' }}>
       <span style={{ opacity: 0.7, fontSize: 13 }}>{email}</span>
-      <button className="btn" onClick={signOut}>Logout</button>
+      <button className='btn' onClick={signOut}>Logout</button>
+      {error && <span role='alert'>Unable to sign out. Please try again.</span>}
     </div>
   )
 }

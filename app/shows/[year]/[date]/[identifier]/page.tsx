@@ -26,11 +26,11 @@ export default async function ShowPage({
   params,
   searchParams,
 }: {
-  params: { year: string; date: string; identifier: string }
-  searchParams?: { [key: string]: string | string[] | undefined }
+  params: Promise<{ year: string; date: string; identifier: string }>
+  searchParams?: Promise<{ [key: string]: string | string[] | undefined }>
 }) {
-  const { year, date, identifier } = params
-  const debug = !!searchParams?.debug
+  const { date, identifier } = await params
+  const debug = !!(await searchParams)?.debug
 
   let meta: any = null
   let error: string | null = null
