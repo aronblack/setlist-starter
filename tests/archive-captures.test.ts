@@ -275,7 +275,7 @@ describe('captured Archive metadata normalization', () => {
 })
 
 describe('captured Winterland response-shape compatibility', () => {
-  it('accepts a captured response envelope for the current text/page query without external requests', async () => {
+  it('accepts the captured Winterland envelope without treating its recorded date query as a live check', async () => {
     const capture = winterlandCapture as ArchiveSearchResponse
     const requestedUrls: URL[] = []
     const client = new ArchiveClient({
@@ -288,8 +288,13 @@ describe('captured Winterland response-shape compatibility', () => {
     await expect(client.search({ query: 'Winterland' })).resolves.toEqual(capture)
     expect(capture.response).toMatchObject({ numFound: 16, start: 0 })
     expect(capture.response.docs.length).toBeLessThan(capture.response.numFound)
-    expect(requestedUrls[0].searchParams.get('q')).toBe('collection:GratefulDead AND "Winterland"')
-    expect(requestedUrls[0].searchParams.get('page')).toBe('1')
-    expect(requestedUrls[0].searchParams.has('start')).toBe(false)
+    expect(requestedUrls[0].searchParams.get('q')).toBe(
+      'collection:GratefulDead AND (title:"Winterland" OR creator:"Winterland" OR coverage:"Winterland" OR source:"Winterland")'
+    )
+    expect(requestedUrls[0].searchParams.get('start')).toBe('0')
+    expect(requestedUrls[0].searchParams.has('page')).toBe(false)
+    expect(capture.responseHeader).toMatchObject({
+      params: { qin: 'collection:GratefulDead AND date:1978-12-31' }
+    })
   })
 })

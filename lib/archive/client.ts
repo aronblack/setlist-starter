@@ -17,9 +17,11 @@ const MIN_TIMEOUT_MS = 10
 const MAX_TIMEOUT_MS = 10000
 
 export interface ArchiveSearchParams {
-  query: string
+  query?: string
   page?: number
   rows?: number
+  year?: string
+  date?: string
 }
 
 export interface ArchiveClientOptions {
@@ -29,9 +31,11 @@ export interface ArchiveClientOptions {
 }
 
 interface ValidatedSearchParams {
-  query: string
+  query: string | null
   page: number
   rows: number
+  year: string | null
+  date: string | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -46,13 +50,26 @@ function escapeArchiveQuery(query: string) {
 }
 
 function validateSearchParams(params: ArchiveSearchParams): ValidatedSearchParams {
-  if (!params || typeof params.query !== 'string') {
+  if (!params || (params.query !== undefined && typeof params.query !== 'string')) {
     throw new ArchiveInputError('Search query must be text')
   }
 
-  const query = params.query
-  if (query.trim().length === 0 || query.length > MAX_QUERY_LENGTH) {
+  const query = params.query?.trim() || null
+  if (query !== null && query.length > MAX_QUERY_LENGTH) {
     throw new ArchiveInputError(`Search query must contain 1 to ${MAX_QUERY_LENGTH} characters`)
+  }
+
+  const year = params.year ?? null
+  if (year !== null && (!/^\d{4}$/.test(year) || Number(year) < 1965 || Number(year) > 1995)) {
+    throw new ArchiveInputError(`Year must be a four-digit year from 1965 to 1995`)
+  }
+
+  const date = params.date ?? null
+  if (date !== null && !isValidArchiveDate(date)) {
+    throw new ArchiveInputError('Date must be a valid YYYY-MM-DD date')
+  }
+  if (date && year && date.slice(0, 4) !== year) {
+    throw new ArchiveInputError('Date must fall within the selected year')
   }
 
   const page = params.page ?? 1
@@ -64,15 +81,30 @@ function validateSearchParams(params: ArchiveSearchParams): ValidatedSearchParam
     throw new ArchiveInputError(`Rows must be an integer from 1 to ${MAX_ROWS}`)
   }
 
-  return { query, page, rows }
+  return { query, page, rows, year, date }
 }
 
 function buildSearchUrl(params: ValidatedSearchParams) {
   const url = new URL('/advancedsearch.php', ARCHIVE_ORIGIN)
-  const escapedQuery = escapeArchiveQuery(params.query)
-  url.searchParams.set('q', `collection:GratefulDead AND "${escapedQuery}"`)
+  const clauses = ['collection:GratefulDead']
+  if (params.query) {
+    const escapedQuery = escapeArchiveQuery(params.query)
+    clauses.push(`(title:"${escapedQuery}" OR creator:"${escapedQuery}" OR coverage:"${escapedQuery}" OR source:"${escapedQuery}")`)
+  }
+  if (params.year) {
+    clauses.push(`date:[${params.year}-01-01T00\\:00\\:00Z TO ${params.year}-12-31T23\\:59\\:59Z]`)
+  }
+  if (params.date) {
+    clauses.push(`date:[${params.date}T00\\:00\\:00Z TO ${params.date}T23\\:59\\:59Z]`)
+  }
+  url.searchParams.set('q', clauses.join(' AND '))
+  for (const field of ['identifier', 'title', 'creator', 'date', 'year', 'coverage', 'source', 'collection']) {
+    url.searchParams.append('fl[]', field)
+  }
+  url.searchParams.append('sort[]', 'date asc')
+  url.searchParams.append('sort[]', 'identifier asc')
   url.searchParams.set('rows', String(params.rows))
-  url.searchParams.set('page', String(params.page))
+  url.searchParams.set('start', String((params.page - 1) * params.rows))
   url.searchParams.set('output', 'json')
   return url
 }
@@ -81,7 +113,13 @@ function buildMetadataUrl(identifier: string) {
   return new URL(`/metadata/${identifier}`, ARCHIVE_ORIGIN)
 }
 
-function validateSearchResponse(value: unknown, status: number): ArchiveSearchResponse {
+function isValidArchiveDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const parsed = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
+function validateSearchResponse(value: unknown, status: number, expectedStart: number, rows: number): ArchiveSearchResponse {
   if (!isRecord(value) || !isRecord(value.response)) {
     throw new ArchiveUpstreamError('invalid_response', 'Archive search response has an invalid envelope', status)
   }
@@ -89,8 +127,8 @@ function validateSearchResponse(value: unknown, status: number): ArchiveSearchRe
   const { numFound, start, docs } = value.response
   if (
     !Number.isSafeInteger(numFound) || (numFound as number) < 0 ||
-    !Number.isSafeInteger(start) || (start as number) < 0 ||
-    !Array.isArray(docs) || !docs.every(isRecord)
+    !Number.isSafeInteger(start) || start !== expectedStart ||
+    !Array.isArray(docs) || docs.length > rows || !docs.every(isRecord)
   ) {
     throw new ArchiveUpstreamError('invalid_response', 'Archive search response has invalid result fields', status)
   }
@@ -228,7 +266,13 @@ export class ArchiveClient {
 
   async search(params: ArchiveSearchParams, signal?: AbortSignal): Promise<ArchiveSearchResponse> {
     const validatedParams = validateSearchParams(params)
-    return this.request(buildSearchUrl(validatedParams), validateSearchResponse, signal, SEARCH_RESPONSE_LIMIT_BYTES)
+    const expectedStart = (validatedParams.page - 1) * validatedParams.rows
+    return this.request(
+      buildSearchUrl(validatedParams),
+      (value, status) => validateSearchResponse(value, status, expectedStart, validatedParams.rows),
+      signal,
+      SEARCH_RESPONSE_LIMIT_BYTES
+    )
   }
 
   async getMetadata(identifier: string, signal?: AbortSignal): Promise<ArchiveMetadataResponse> {

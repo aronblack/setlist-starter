@@ -1,245 +1,209 @@
 import { NextRequest, NextResponse } from 'next/server'
 import kv from '@/lib/kv'
+import { ArchiveInputError, ArchiveResponseTooLargeError, ArchiveUpstreamError } from '@/lib/archive/errors'
+import { createArchiveClient, validateArchiveIdentifier } from '@/lib/archive/client'
+import type { ArchiveSearchDocument, ArchiveSearchResponse } from '@/lib/archive/types'
 
 export const runtime = 'nodejs'
 export const revalidate = 0
 export const dynamic = 'force-dynamic'
 
-const ARCHIVE = 'https://archive.org/advancedsearch.php'
-const METADATA = 'https://archive.org/metadata'
+const PAGE_SIZE = 50
+const SEARCH_CACHE_TTL_SECONDS = 60 * 60 * 24
+const SEARCH_CACHE_VERSION = 'v4'
 
-// Escape Lucene special characters
-function escapeLucene(input: string) {
-  return input.replace(/[+\-!(){}\[\]^"~*?:\\/]/g, '\\$&')
+interface SearchItem {
+  identifier: string
+  title: string | null
+  year: string | null
+  date: string | null
+  venue: string | null
+  artist: string | null
+  location: string | null
+  source: string | null
+  collectionInfo: string[]
 }
 
-// Optional connectivity probe when debug is on
-async function probeArchive(fetchOptions: any) {
-  const pingUrl = 'https://archive.org/advancedsearch.php?q=collection%3AGratefulDead&rows=1&page=1&output=json'
+interface SearchPayload {
+  items: SearchItem[]
+  nextPage: number | null
+  page: number
+  pageSize: number
+  total: number
+}
+
+function normalizedString(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim()
+  return normalized || null
+}
+
+function normalizedYear(value: unknown): string | null {
+  const year = normalizedString(value)
+  return year && /^\d{4}$/.test(year) && Number(year) >= 1965 && Number(year) <= 1995 ? year : null
+}
+
+function projectDocument(document: ArchiveSearchDocument): SearchItem {
+  if (typeof document.identifier !== 'string') {
+    throw new ArchiveUpstreamError('invalid_response', 'Archive search result has no valid identifier')
+  }
+
+  let identifier: string
   try {
-    const r = await fetch(pingUrl, fetchOptions)
-    const status = r.status
-    let text = ''
-    try { text = await r.text() } catch {}
-    return { pingUrl, status, sample: text.slice(0, 200) }
-  } catch (e: any) {
-    return { pingUrl, error: String(e) }
+    identifier = validateArchiveIdentifier(document.identifier)
+  } catch {
+    throw new ArchiveUpstreamError('invalid_response', 'Archive search result has an invalid identifier')
+  }
+
+  const collectionValue = document.collection
+  const collectionInfo = (Array.isArray(collectionValue) ? collectionValue : [collectionValue])
+    .map(normalizedString)
+    .filter((value): value is string => value !== null)
+
+  return {
+    identifier,
+    title: normalizedString(document.title),
+    year: normalizedYear(document.year),
+    date: normalizedString(document.date),
+    venue: normalizedString(document.coverage),
+    artist: normalizedString(document.creator),
+    location: null,
+    source: normalizedString(document.source),
+    collectionInfo
+  }
+}
+
+function isValidCachedPayload(value: unknown, page: number): value is SearchPayload {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const payload = value as Record<string, unknown>
+  if (
+    payload.page !== page || payload.pageSize !== PAGE_SIZE ||
+    !Number.isSafeInteger(payload.total) || (payload.total as number) < 0 ||
+    !Array.isArray(payload.items) ||
+    (payload.nextPage !== null && payload.nextPage !== page + 1)
+  ) return false
+
+  return payload.items.every(valueItem => {
+    if (typeof valueItem !== 'object' || valueItem === null || Array.isArray(valueItem)) return false
+    const item = valueItem as Record<string, unknown>
+    try {
+      if (typeof item.identifier !== 'string') return false
+      validateArchiveIdentifier(item.identifier)
+    } catch {
+      return false
+    }
+    return ['title', 'year', 'date', 'venue', 'artist', 'location', 'source'].every(field =>
+      item[field] === null || typeof item[field] === 'string'
+    ) && Array.isArray(item.collectionInfo) && item.collectionInfo.every(entry => typeof entry === 'string')
+  })
+}
+
+function validDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const parsed = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
+function errorResponse(status: number, code: string, message: string) {
+  return NextResponse.json({ error: { code, message } }, { status, headers: { 'Cache-Control': 'no-store' } })
+}
+
+function cacheKey(query: string | null, year: string | null, date: string | null, page: number) {
+  const normalizedParams = JSON.stringify([query, year, date, page, PAGE_SIZE])
+  return `archive:search:${SEARCH_CACHE_VERSION}:${encodeURIComponent(normalizedParams)}`
+}
+
+function sortPageDocuments(documents: ArchiveSearchDocument[]) {
+  return [...documents].sort((left, right) => {
+    const leftDate = normalizedString(left.date) ?? ''
+    const rightDate = normalizedString(right.date) ?? ''
+    if (leftDate !== rightDate) return leftDate < rightDate ? -1 : 1
+    const leftIdentifier = normalizedString(left.identifier) ?? ''
+    const rightIdentifier = normalizedString(right.identifier) ?? ''
+    return leftIdentifier < rightIdentifier ? -1 : leftIdentifier > rightIdentifier ? 1 : 0
+  })
+}
+
+function buildPayload(archiveResponse: ArchiveSearchResponse, page: number): SearchPayload {
+  const items = sortPageDocuments(archiveResponse.response.docs).map(projectDocument)
+  return {
+    items,
+    nextPage: page * PAGE_SIZE < archiveResponse.response.numFound ? page + 1 : null,
+    page,
+    pageSize: PAGE_SIZE,
+    total: archiveResponse.response.numFound
   }
 }
 
 export async function GET(req: NextRequest) {
-  const sp = req.nextUrl.searchParams
-  const rawQ = (sp.get('q') || sp.get('query') || sp.get('term') || '').trim()
-  if (!rawQ) return NextResponse.json({ items: [] })
-
-  const qEsc = escapeLucene(rawQ)
-  const qWild = `${qEsc}*`
-  const qLower = rawQ.toLowerCase()
-
-  const year = sp.get('year')?.trim() ?? ''
-  const page = Number(sp.get('page') ?? 1)
-  const noCache = sp.has('nocache')
-  const debug = sp.has('debug')
-
-  const CACHE_V = 'v2' // bump to invalidate old empty caches
-  const key = `arch:search:${CACHE_V}:${rawQ}:${year}:${page}`
-
-  if (!noCache) {
-    const cached = await kv.get(key)
-    if (cached) return NextResponse.json(cached)
-  }
-
-  const headers = {
-    'User-Agent': 'gd-setlist-dev/1.0 (+localhost)',
-    'Accept': 'application/json, text/plain, */*',
-  }
-
-  const fetchOptions: any = noCache
-    ? { cache: 'no-store', headers }
-    : { next: { revalidate: 86400 }, headers }
-
-  const debugInfo: any = debug ? { fetchOptionsKind: noCache ? 'no-store' : 'revalidate' } : undefined
-  if (debug) {
-    debugInfo.ping = await probeArchive({ cache: 'no-store', headers })
-  }
-
-  const clauses = [
-    'collection:GratefulDead',
-    '(mediatype:etree OR mediatype:audio)',
-  ]
-
-  // Item-level fields (many shows won't include song names here)
-  const fields = ['title', 'subject', 'description', 'coverage', 'notes']
-  const searchClause = fields
-    .map(f => `${f}:(\"${qEsc}\" OR ${qWild})`)
-    .join(' OR ')
-  clauses.push(`(${searchClause})`)
-  if (year) clauses.push(`(year:${year} OR date:${year})`)
-  const query = clauses.join(' AND ')
-
-  const params = new URLSearchParams()
-  params.set('q', query)
-  ;['identifier','title','year','coverage','date','creator'].forEach(f => params.append('fl[]', f))
-  params.append('sort[]', 'date asc')
-  params.set('rows', '50')
-  params.set('page', String(page))
-  params.set('output', 'json')
-  const url = `${ARCHIVE}?${params.toString()}`
-
-  let docs: any[] = []
-  let urlFallback: string | undefined
-  let urlTrackScan: string | undefined
-  let counts = { initial: 0, fallback: 0, candidates: 0, matched: 0 }
-  let statusInitial: number | undefined
-  let statusFallback: number | undefined
-  let statusScan: number | undefined
-
-  // Initial query
   try {
-    const res = await fetch(url, fetchOptions)
-    statusInitial = res.status
-    if (res.ok) {
-      const data = await res.json()
-      docs = data?.response?.docs ?? []
-      counts.initial = docs.length
+    const searchParams = req.nextUrl.searchParams
+    const query = (searchParams.get('q') || searchParams.get('query') || searchParams.get('term') || '').trim() || null
+    const rawYear = searchParams.get('year')?.trim() || null
+    const rawDate = searchParams.get('date')?.trim() || null
+    const rawPage = searchParams.get('page') ?? '1'
+    const page = Number(rawPage)
+
+    if (query && query.length > 120) {
+      return errorResponse(400, 'invalid_query', 'Search text must be 120 characters or fewer')
     }
-  } catch (e) {
-    if (debug) debugInfo.initialError = String(e)
-  }
-
-  // Fallback A: unfielded search across all metadata
-  if (docs.length === 0) {
-    const clausesFallback = [
-      'collection:GratefulDead',
-      '(mediatype:etree OR mediatype:audio)',
-      `(${qEsc} OR ${qWild})`,
-    ]
-    if (year) clausesFallback.push(`(year:${year} OR date:${year})`)
-    const queryFallback = clausesFallback.join(' AND ')
-    const pf = new URLSearchParams()
-    pf.set('q', queryFallback)
-    ;['identifier','title','year','coverage','date','creator'].forEach(f => pf.append('fl[]', f))
-    pf.append('sort[]', 'date asc')
-    pf.set('rows', '50')
-    pf.set('page', String(page))
-    pf.set('output', 'json')
-    urlFallback = `${ARCHIVE}?${pf.toString()}`
-
-    try {
-      const res = await fetch(urlFallback, fetchOptions)
-      statusFallback = res.status
-      if (res.ok) {
-        const data = await res.json()
-        docs = data?.response?.docs ?? []
-        counts.fallback = docs.length
-      }
-    } catch (e) {
-      if (debug) debugInfo.fallbackError = String(e)
+    if (rawYear && (!/^\d{4}$/.test(rawYear) || Number(rawYear) < 1965 || Number(rawYear) > 1995)) {
+      return errorResponse(400, 'invalid_year', 'Year must be a four-digit year from 1965 to 1995')
     }
-  }
-
-  // Fallback B: track-scan — fetch item metadata and match file titles
-  if (docs.length === 0) {
-    const clausesScan = [
-      'collection:GratefulDead',
-      '(mediatype:etree OR mediatype:audio)',
-      '(format:"VBR MP3" OR format:Flac OR format:"Ogg Vorbis")',
-    ]
-    if (year) clausesScan.push(`(year:${year} OR date:${year})`)
-    const qScan = clausesScan.join(' AND ')
-    const ps = new URLSearchParams()
-    ps.set('q', qScan)
-    ;['identifier','title','year','coverage','date','creator'].forEach(f => ps.append('fl[]', f))
-    ps.append('sort[]', 'date asc')
-    ps.set('rows', '120') // scan up to 120 items
-    ps.set('page', String(page))
-    ps.set('output', 'json')
-    urlTrackScan = `${ARCHIVE}?${ps.toString()}`
-
-    let candidates: any[] = []
-    try {
-      const rScan = await fetch(urlTrackScan, fetchOptions)
-      statusScan = rScan.status
-      if (rScan.ok) {
-        const dScan = await rScan.json()
-        candidates = dScan?.response?.docs ?? []
-      }
-    } catch (e) {
-      if (debug) debugInfo.scanError = String(e)
+    if (rawDate && !validDate(rawDate)) {
+      return errorResponse(400, 'invalid_date', 'Date must be a valid YYYY-MM-DD date')
     }
-    counts.candidates = candidates.length
+    if (rawDate && rawYear && rawDate.slice(0, 4) !== rawYear) {
+      return errorResponse(400, 'invalid_date', 'Date must fall within the selected year')
+    }
+    if (!/^[1-9]\d*$/.test(rawPage) || !Number.isSafeInteger(page) || page > 1000) {
+      return errorResponse(400, 'invalid_page', 'Page must be an integer from 1 to 1000')
+    }
 
-    const itemsMatched: any[] = []
-    for (const d of candidates) {
+    const noCache = searchParams.has('nocache')
+    const key = cacheKey(query, rawYear, rawDate, page)
+    if (!noCache) {
       try {
-        const metaKey = `arch:meta:${d.identifier}`
-        let meta: any | null = null
-        if (!noCache) {
-          meta = (await kv.get(metaKey)) as any
+        const cached: unknown = await kv.get(key)
+        if (isValidCachedPayload(cached, page)) {
+          return NextResponse.json(cached, { headers: { 'Cache-Control': 'no-store' } })
         }
-        if (!meta) {
-          const rMeta = await fetch(`${METADATA}/${d.identifier}`, { cache: 'no-store', headers } as any)
-          if (!rMeta.ok) continue
-          meta = await rMeta.json()
-          if (!noCache) await kv.set(metaKey, meta, { ex: 60 * 60 * 24 * 7 })
-        }
-
-        const files: any[] = Array.isArray(meta?.files) ? meta.files : []
-        const hasMatch = files.some(f => {
-          const t = (f?.title || f?.name || '').toString().toLowerCase()
-          return t.includes(qLower)
-        })
-        if (hasMatch) {
-          itemsMatched.push({
-            identifier: d.identifier,
-            title: d.title,
-            year: d.year,
-            date: d.date,
-            venue: d.coverage,
-          })
-        }
-        if (itemsMatched.length >= 50) break
       } catch {}
     }
-    counts.matched = itemsMatched.length
-    docs = itemsMatched
-  }
 
-  const items = docs.map((d: any) => ({
-    identifier: d.identifier,
-    title: d.title,
-    year: d.year,
-    date: d.date,
-    venue: d.coverage,
-  }))
+    const archiveResponse = await createArchiveClient().search({
+      ...(query ? { query } : {}),
+      ...(rawYear ? { year: rawYear } : {}),
+      ...(rawDate ? { date: rawDate } : {}),
+      page,
+      rows: PAGE_SIZE
+    }, req.signal)
+    const payload = buildPayload(archiveResponse, page)
 
-  const payload: any = { items, nextPage: items.length === 50 ? page + 1 : null }
-  if (debug) {
-    payload.debug = {
-      url,
-      urlFallback,
-      urlTrackScan,
-      counts,
-      statusInitial,
-      statusFallback,
-      statusScan,
-      ...debugInfo,
+    if (!noCache) {
+      try {
+        await kv.set(key, payload, { ex: SEARCH_CACHE_TTL_SECONDS })
+      } catch {}
     }
-  }
 
-  // Safe-cache: skip or swallow KV errors in prod
-  if (!noCache) {
-    try {
-      if (items.length > 0) {
-        await (kv as any)?.set?.(key, payload, { ex: 60 * 60 * 24 })
-      } else {
-        // optional negative cache
-        // await (kv as any)?.set?.(key, payload, { ex: 60 * 5 })
+    return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } })
+  } catch (error) {
+    if (error instanceof ArchiveInputError) {
+      return errorResponse(400, 'invalid_search', error.message)
+    }
+    if (error instanceof ArchiveUpstreamError) {
+      if (error.code === 'timeout') {
+        return errorResponse(504, 'archive_timeout', 'The Archive request timed out')
       }
-    } catch (e) {
-      if (debug) (payload as any).debug.kvSetError = String(e)
+      if (error.code === 'network' || error.code === 'rate_limited' ||
+        (error.code === 'upstream_http' && (error.status ?? 0) >= 500)) {
+        return errorResponse(503, 'archive_unavailable', 'The Archive service is temporarily unavailable')
+      }
+      return errorResponse(502, 'invalid_archive_response', 'The Archive returned an invalid response')
     }
+    if (error instanceof ArchiveResponseTooLargeError) {
+      return errorResponse(502, 'invalid_archive_response', 'The Archive returned an invalid response')
+    }
+    return errorResponse(500, 'internal_error', 'Unable to process this request')
   }
-
-  return NextResponse.json(payload)
 }

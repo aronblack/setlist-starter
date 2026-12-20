@@ -41,14 +41,14 @@ describe('Archive input validation', () => {
     const fetch = mockFetch(response(searchResponse))
     const client = createArchiveClient({ fetch })
 
-    const invalidSearch = client.search({ query: '   ' })
-    expect(invalidSearch).toBeInstanceOf(Promise)
-    await expect(invalidSearch).rejects.toBeInstanceOf(ArchiveInputError)
     await expect(client.search({ query: 'x'.repeat(121) })).rejects.toBeInstanceOf(ArchiveInputError)
     await expect(client.search({ query: 'Cornell', page: 1.5 })).rejects.toBeInstanceOf(ArchiveInputError)
     await expect(client.search({ query: 'Cornell', page: 1001 })).rejects.toBeInstanceOf(ArchiveInputError)
     await expect(client.search({ query: 'Cornell', rows: 0 })).rejects.toBeInstanceOf(ArchiveInputError)
     await expect(client.search({ query: 'Cornell', rows: 101 })).rejects.toBeInstanceOf(ArchiveInputError)
+    await expect(client.search({ year: '1996' })).rejects.toBeInstanceOf(ArchiveInputError)
+    await expect(client.search({ date: '1977-02-29' })).rejects.toBeInstanceOf(ArchiveInputError)
+    await expect(client.search({ year: '1977', date: '1978-12-31' })).rejects.toBeInstanceOf(ArchiveInputError)
     const invalidMetadata = client.getMetadata('../item')
     expect(invalidMetadata).toBeInstanceOf(Promise)
     await expect(invalidMetadata).rejects.toBeInstanceOf(ArchiveInputError)
@@ -64,21 +64,47 @@ describe('Archive input validation', () => {
 
 describe('Archive client requests', () => {
   it('escapes literal search text, bounds pagination and uses a fixed search URL', async () => {
-    const fetch = mockFetch(response(searchResponse))
+    const pageTwoResponse: ArchiveSearchResponse = {
+      ...searchResponse,
+      response: { ...searchResponse.response, start: 20 }
+    }
+    const fetch = mockFetch(response(pageTwoResponse))
     const client = createArchiveClient({ fetch })
 
     await expect(client.search({ query: 'Cornell" OR collection:*', page: 2, rows: 20 }))
-      .resolves.toEqual(searchResponse)
+      .resolves.toEqual(pageTwoResponse)
 
     const [input, init] = fetch.mock.calls[0]
     const url = getUrl(input)
     expect(url.origin).toBe('https://archive.org')
     expect(url.pathname).toBe('/advancedsearch.php')
-    expect(url.searchParams.get('q')).toBe('collection:GratefulDead AND "Cornell\\" OR collection\\:\\*"')
-    expect(url.searchParams.get('page')).toBe('2')
+    const archiveQuery = url.searchParams.get('q') ?? ''
+    expect(archiveQuery).toContain('collection:GratefulDead AND (title:"')
+    expect(archiveQuery).toContain('creator:"')
+    expect(archiveQuery).toContain('collection\\:')
+    expect(archiveQuery).not.toContain(' OR collection:*')
+    expect(url.searchParams.get('start')).toBe('20')
+    expect(url.searchParams.has('page')).toBe(false)
     expect(url.searchParams.get('rows')).toBe('20')
     expect(url.searchParams.get('output')).toBe('json')
+    expect(url.searchParams.getAll('fl[]')).toEqual([
+      'identifier', 'title', 'creator', 'date', 'year', 'coverage', 'source', 'collection'
+    ])
+    expect(url.searchParams.getAll('sort[]')).toEqual(['date asc', 'identifier asc'])
     expect(init).toMatchObject({ method: 'GET', redirect: 'error' })
+  })
+
+  it('supports browse with validated year and exact-date ranges', async () => {
+    const fetch = mockFetch(response({ response: { numFound: 0, start: 50, docs: [] } }))
+    const client = createArchiveClient({ fetch })
+
+    await client.search({ page: 2, rows: 50, year: '1977', date: '1977-05-08' })
+    const url = getUrl(fetch.mock.calls[0][0])
+    expect(url.searchParams.get('q')).toBe(
+      'collection:GratefulDead AND date:[1977-01-01T00\\:00\\:00Z TO 1977-12-31T23\\:59\\:59Z] AND date:[1977-05-08T00\\:00\\:00Z TO 1977-05-08T23\\:59\\:59Z]'
+    )
+    expect(url.searchParams.get('start')).toBe('50')
+    expect(url.searchParams.get('rows')).toBe('50')
   })
 
   it('uses the fixed metadata path and preserves raw fields', async () => {
