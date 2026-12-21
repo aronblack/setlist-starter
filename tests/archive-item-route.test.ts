@@ -101,6 +101,7 @@ describe('GET /api/item', () => {
     expect(result.tracks.every(track => Object.keys(track).sort().join(',') ===
       'discNumber,durationSeconds,order,title,trackNumber'
     )).toBe(true)
+    expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store')
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(JSON.stringify(body)).not.toMatch(/filename|selectedFormat|playback|download|gd77-05-08s1t01/)
     expect(JSON.stringify(body)).not.toContain('archive.org/download')

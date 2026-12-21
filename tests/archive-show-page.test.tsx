@@ -1,0 +1,140 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
+import cornellCapture from './fixtures/archive/archive-cornell.compact.json'
+import soundboardCapture from './fixtures/archive/archive-soundboard.compact.json'
+import ShowPage from '../app/shows/[year]/[date]/[identifier]/page'
+import Loading from '../app/shows/[year]/[date]/[identifier]/loading'
+
+const cornellIdentifier = 'gd1977-05-08.137572.mtx-2aud.dusborne.flac16'
+const soundboardIdentifier = 'gd66-10-07.sbd.unknown.14102.sbeok.shnf'
+
+function stubFetch(payload: unknown) {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { 'content-type': 'application/json' }
+  })))
+}
+
+async function render(identifier: string) {
+  const page = await ShowPage({
+    params: Promise.resolve({ year: '1977', date: '1977-05-08', identifier })
+  })
+  return renderToStaticMarkup(page)
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('Archive show page', () => {
+  it('initializes recording styles and renders a minimal recording', async () => {
+    stubFetch({
+      metadata: { title: 'Grateful Dead Live at Test Hall' },
+      files: []
+    })
+    const html = await render('style-initialization-check')
+
+    expect(html).toContain('Grateful Dead Live at Test Hall')
+    expect(html).toContain('Recording info')
+  })
+
+  it('renders concert details, disclosed recording info, stream-only status, and ordered non-playable tracks', async () => {
+    stubFetch(cornellCapture)
+    const html = await render(cornellIdentifier)
+
+    expect(html).toMatch(/<h1[^>]*>Grateful Dead Live at Barton Hall on 1977-05-08<\/h1>/)
+    expect(html).toContain('Stream-only status')
+    expect(html).toContain('does not verify listening availability or authorize playback.')
+    expect(html).toContain('<details')
+    expect(html).toMatch(/<summary[^>]*>Recording info<\/summary>/)
+    expect(html).toContain('Archive item identifier')
+    expect(html).toContain('<ol')
+    expect(html).toContain('Minglewood Blues')
+    expect(html).toContain('Morning Dew')
+    expect((html.match(/<li/g) ?? []).length).toBe(22)
+    expect(html).not.toContain('<dt>Date</dt>')
+    expect(html).toContain('https://archive.org/details/gd1977-05-08.137572.mtx-2aud.dusborne.flac16')
+    expect(html).not.toMatch(/<audio|<iframe|archive\.org\/download|Add to Builder|selectedFormat|gd77-05-08s1t01/)
+  })
+
+  it('formats supplied concert context and duration without implying listening access', async () => {
+    stubFetch({
+      metadata: {
+        title: 'Grateful Dead Live at the Old Renaissance Faire Grounds',
+        date: '1972-08-27',
+        venue: 'Old Renaissance Faire Grounds',
+        location: 'Veneta, Oregon'
+      },
+      files: [{
+        name: 'track-01.mp3',
+        title: 'Dark Star',
+        track: '1',
+        length: '3605'
+      }]
+    })
+    const html = await render('explicit-recording-metadata')
+
+    expect(html).toContain('August 27, 1972')
+    expect(html).toContain('Old Renaissance Faire Grounds')
+    expect(html).toContain('Veneta, Oregon')
+    expect(html).toContain('1:00:05')
+    expect(html).toContain('Access not verified')
+    expect(html).toContain('Listening availability and recording rights have not been verified.')
+  })
+
+  it('renders restricted state without descriptive recording or track metadata', async () => {
+    stubFetch(soundboardCapture)
+    const html = await render(soundboardIdentifier)
+
+    expect(html).toContain('Recording details withheld')
+    expect(html).toContain('restricted')
+    expect(html).toMatch(/<summary[^>]*>Recording info<\/summary>/)
+    expect(html).not.toContain('Cream Puff War')
+    expect(html).not.toContain('<ol')
+  })
+
+  it('shows an honest empty-list state without an embedded player', async () => {
+    stubFetch({ metadata: { title: 'Metadata only' }, files: [{ name: 'track.wav' }] })
+    const html = await render('metadata-only')
+
+    expect(html).toContain('Metadata only')
+    expect(html).toContain('No compatible audio tracks')
+    expect(html).toContain('No track descriptions are available')
+    expect(html).not.toContain('0:00')
+    expect(html).not.toMatch(/<audio|<iframe|archive\.org\/download/)
+  })
+
+  it('renders a page-shaped skeleton with a polite loading status', () => {
+    const html = renderToStaticMarkup(Loading())
+
+    expect(html).toContain('role="status"')
+    expect(html).toContain('aria-live="polite"')
+    expect(html).toContain('aria-label="Loading recording details"')
+    expect(html).toContain('Loading recording details')
+    expect((html.match(/<li/g) ?? []).length).toBe(5)
+  })
+
+  it.each([
+    ['unavailable', { metadata: { title: 'Sensitive title', access_status: 'unavailable' } }, 'Recording unavailable'],
+    ['ambiguous', { metadata: { title: 'Sensitive title', access_status: 'ambiguous' } }, 'Recording details withheld']
+  ])('renders the %s state with descriptive metadata withheld', async (_label, payload, heading) => {
+    stubFetch(payload)
+    const html = await render('classified-item')
+
+    expect(html).toContain(heading)
+    expect(html).not.toContain('Sensitive title')
+    expect(html).not.toContain('<ol')
+  })
+
+  it('renders not-found and sanitized service-failure states without exception details', async () => {
+    stubFetch({ metadata: { access_status: 'missing' } })
+    const notFound = await render('missing-item')
+    expect(notFound).toContain('Recording not found')
+
+    stubFetch({ files: [] })
+    const failure = await render('invalid-response')
+    expect(failure).toContain('Recording details unavailable')
+    expect(failure).toContain('Please try again later.')
+    expect(failure).not.toContain('invalid response')
+  })
+})

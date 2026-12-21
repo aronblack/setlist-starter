@@ -307,6 +307,7 @@ export class ArchiveClient {
           method: 'GET',
           headers: { accept: 'application/json' },
           redirect: 'error',
+          cache: 'no-store',
           signal: controller.signal
         })
         responseStatus = response.status

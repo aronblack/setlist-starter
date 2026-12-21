@@ -1,175 +1,255 @@
-import Link from 'next/link'
-import AddToBuilder from '@/app/components/AddToBuilder'
-
-const METADATA = 'https://archive.org/metadata'
-
-type MetaFile = {
-  name?: string
-  title?: string
-  format?: string
-  track?: string | number
-  length?: string
-}
-
-function parseTrackNumber(f: MetaFile): number | null {
-  const candidates = [String((f as any)?.track ?? ''), String(f?.title ?? ''), String(f?.name ?? '')]
-  for (const s of candidates) {
-    const m = s.match(/^(\d{1,3})/)
-    if (m) return parseInt(m[1], 10)
-  }
-  return null
-}
+import {
+  getArchiveItem,
+  type ArchiveItemAvailability,
+  type ArchiveItemFailure,
+  type ArchiveItemRecording,
+  type ArchiveItemTrack
+} from '@/lib/archive/item-service'
+import {
+  ArchiveLink,
+  AvailabilityNote,
+  ConcertByline,
+  DiscHeading,
+  MetadataGrid,
+  MetadataItem,
+  RecordingArtist,
+  RecordingHeader,
+  RecordingInfo,
+  RecordingInfoSummary,
+  RecordingTitle,
+  ShowShell,
+  StateEyebrow,
+  StatePanel,
+  TrackDuration,
+  TrackList,
+  TrackListItem,
+  TrackOrder,
+  TrackSection,
+  TrackTitle
+} from './show.styles'
 
 export const dynamic = 'force-dynamic'
 
-export default async function ShowPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ year: string; date: string; identifier: string }>
-  searchParams?: Promise<{ [key: string]: string | string[] | undefined }>
-}) {
-  const { date, identifier } = await params
-  const debug = !!(await searchParams)?.debug
+function failureCopy(error: ArchiveItemFailure) {
+  if (error.status === 404) {
+    return { title: 'Recording not found', detail: 'This Archive item could not be found.' }
+  }
+  return {
+    title: 'Recording details unavailable',
+    detail: 'Recording details could not be loaded. Please try again later.'
+  }
+}
 
-  let meta: any = null
-  let error: string | null = null
-  try {
-    const res = await fetch(`${METADATA}/${identifier}`, { cache: 'no-store' })
-    if (!res.ok) {
-      error = `Metadata HTTP ${res.status}`
-    } else {
-      meta = await res.json()
-    }
-  } catch (e: any) {
-    error = String(e)
+function availabilityCopy(availability: ArchiveItemAvailability) {
+  switch (availability) {
+    case 'restricted':
+      return 'Recording details and track descriptions are withheld because this item is restricted.'
+    case 'unavailable':
+      return 'This recording is unavailable from the Archive. Descriptive details and tracks are withheld.'
+    case 'ambiguous':
+      return 'The Archive metadata does not establish access status. Details and track descriptions are withheld.'
+    case 'stream_only':
+      return 'This item is marked stream-only. That does not verify listening availability or authorize playback.'
+    case 'no_compatible_audio':
+      return 'No compatible audio tracks are listed. Listening availability and recording rights have not been verified.'
+    case 'unverified':
+      return 'Listening availability and recording rights have not been verified.'
+  }
+}
+
+function availabilityHeading(availability: ArchiveItemAvailability) {
+  switch (availability) {
+    case 'stream_only':
+      return 'Stream-only status'
+    case 'unverified':
+      return 'Access not verified'
+    case 'no_compatible_audio':
+      return 'No compatible audio'
+    case 'restricted':
+    case 'unavailable':
+    case 'ambiguous':
+      return 'Track availability'
+  }
+}
+
+function formatConcertDate(date: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+  if (!match) return date
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const parsedDate = new Date(Date.UTC(year, month - 1, day))
+  if (
+    parsedDate.getUTCFullYear() !== year ||
+    parsedDate.getUTCMonth() !== month - 1 ||
+    parsedDate.getUTCDate() !== day
+  ) return date
+
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC'
+  }).format(parsedDate)
+}
+
+function formatDuration(seconds: number | null) {
+  if (seconds === null) return null
+  const totalSeconds = Math.floor(seconds)
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const remainder = totalSeconds % 60
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
+  }
+  return `${minutes}:${String(remainder).padStart(2, '0')}`
+}
+
+interface TrackGroup {
+  discNumber: number | null
+  entries: { track: ArchiveItemTrack; index: number }[]
+}
+
+function groupTracksByDisc(tracks: ArchiveItemTrack[]): TrackGroup[] {
+  const entries = tracks.map((track, index) => ({ track, index }))
+  if (!entries.some(({ track }) => track.discNumber !== null)) {
+    return [{ discNumber: null, entries }]
   }
 
-  if (error) {
+  return entries.reduce<TrackGroup[]>((groups, entry) => {
+    const previous = groups[groups.length - 1]
+    if (previous?.discNumber === entry.track.discNumber) {
+      previous.entries.push(entry)
+    } else {
+      groups.push({ discNumber: entry.track.discNumber, entries: [entry] })
+    }
+    return groups
+  }, [])
+}
+
+function RecordingInfoDisclosure({ recording }: { recording: ArchiveItemRecording }) {
+  return (
+    <RecordingInfo>
+      <RecordingInfoSummary>Recording info</RecordingInfoSummary>
+      <MetadataGrid aria-label="Recording info">
+        {recording.source && (
+          <MetadataItem>
+            <dt>Recording source</dt>
+            <dd>{recording.source}</dd>
+          </MetadataItem>
+        )}
+        {recording.attribution && (
+          <MetadataItem>
+            <dt>Attribution</dt>
+            <dd>{recording.attribution}</dd>
+          </MetadataItem>
+        )}
+        <MetadataItem>
+          <dt>Archive item identifier</dt>
+          <dd>{recording.identifier}</dd>
+        </MetadataItem>
+        {recording.itemUrl && (
+          <MetadataItem>
+            <dt>Archive item</dt>
+            <dd>
+              <ArchiveLink href={recording.itemUrl} target="_blank" rel="noopener noreferrer">
+                View Archive item
+              </ArchiveLink>
+            </dd>
+          </MetadataItem>
+        )}
+      </MetadataGrid>
+    </RecordingInfo>
+  )
+}
+
+export default async function ShowPage({
+  params
+}: {
+  params: Promise<{ year: string; date: string; identifier: string }>
+}) {
+  const { identifier } = await params
+  const result = await getArchiveItem(identifier)
+
+  if (!result.ok) {
+    const state = failureCopy(result)
     return (
-      <main className="container">
-        <h1>Show</h1>
-        <p>Unable to load show metadata. {error}</p>
-        <div style={{ marginTop: 12 }}>
-          <a href={`https://archive.org/details/${identifier}`} target="_blank" rel="noreferrer">View on Archive.org</a>
-        </div>
-      </main>
+      <ShowShell>
+        <StatePanel role={result.status === 404 ? 'status' : 'alert'}>
+          <StateEyebrow>Archive recording</StateEyebrow>
+          <h1>{state.title}</h1>
+          <p>{state.detail}</p>
+        </StatePanel>
+      </ShowShell>
     )
   }
 
-  const md = meta?.metadata || {}
-  const files: MetaFile[] = Array.isArray(meta?.files) ? meta.files : []
-  const allFilesCount = files.length
+  const { recording, availability, tracks } = result
+  const restricted = availability === 'restricted' || availability === 'unavailable' || availability === 'ambiguous'
 
-  function isAudioFile(f: MetaFile) {
-    const fmt = (f.format || '').toLowerCase()
-    const name = (f.name || '').toLowerCase()
-    const byFormat = [
-      'vbr mp3','128kbps mp3','64kbps mp3','mp3',
-      'ogg vorbis','ogg','flac','opus','aac','m4a',
-      'shorten','shn','wav','aiff','aif'
-    ].some(a => fmt.includes(a))
-    const byExt = ['.mp3','.ogg','.oga','.flac','.opus','.aac','.m4a','.shn','.wav','.aiff','.aif']
-      .some(ext => name.endsWith(ext))
-    return byFormat || byExt
+  if (restricted) {
+    return (
+      <ShowShell>
+        <StatePanel role="status">
+          <StateEyebrow>Archive recording</StateEyebrow>
+          <h1>{availability === 'unavailable' ? 'Recording unavailable' : 'Recording details withheld'}</h1>
+          <p>{availabilityCopy(availability)}</p>
+          <RecordingInfoDisclosure recording={recording} />
+        </StatePanel>
+      </ShowShell>
+    )
   }
 
-  function isBrowserPlayable(f: MetaFile) {
-    const name = (f.name || '').toLowerCase()
-    const fmt = (f.format || '').toLowerCase()
-    const playableExt = ['.mp3','.ogg','.oga','.m4a','.aac','.opus','.wav','.aiff','.aif']
-    const playableFmt = ['mp3','vbr mp3','128kbps mp3','64kbps mp3','ogg','ogg vorbis','aac','m4a','opus','wav','aiff']
-    return playableExt.some(ext => name.endsWith(ext)) || playableFmt.some(p => fmt.includes(p))
-  }
-
-  const tracks = files
-    .filter(isAudioFile)
-    .map(f => {
-      const trackNum = parseTrackNumber(f)
-      const title = f.title || f.name || ''
-      const url = `https://archive.org/download/${identifier}/${encodeURIComponent(f.name || '')}`
-      const playable = isBrowserPlayable(f)
-      return { trackNum, title, url, format: f.format || '', length: f.length || '', playable }
-    })
-    .sort((a, b) => {
-      const an = a.trackNum ?? 9999
-      const bn = b.trackNum ?? 9999
-      return an === bn ? a.title.localeCompare(b.title) : an - bn
-    })
-
-  const showTitle = md.title || identifier
-  const showDate = md.date || date
-  const venue = md.coverage || md.venue || ''
+  const trackGroups = groupTracksByDisc(tracks)
 
   return (
-    <main className="container">
-      <h1>{showTitle}</h1>
-      <div style={{ opacity: 0.8, marginBottom: 12 }}>
-        {[showDate, venue].filter(Boolean).join(' — ')}
-      </div>
+    <ShowShell>
+      <RecordingHeader>
+        <StateEyebrow>Grateful Dead archive</StateEyebrow>
+        <RecordingTitle>{recording.title ?? 'Recording'}</RecordingTitle>
+        {recording.artist && <RecordingArtist>{recording.artist}</RecordingArtist>}
+        <ConcertByline>
+          {recording.date && <time dateTime={recording.date}>{formatConcertDate(recording.date)}</time>}
+          {recording.venue && <span>{recording.venue}</span>}
+          {recording.location && <span>{recording.location}</span>}
+        </ConcertByline>
+        <RecordingInfoDisclosure recording={recording} />
+      </RecordingHeader>
 
-      {debug && (
-        <details style={{ marginBottom: 12 }}>
-          <summary>Debug</summary>
-          <div>files: {allFilesCount}</div>
-          <div>audio candidates: {tracks.length}</div>
-          <ul style={{ marginTop: 6 }}>
-            {files.slice(0, 10).map((f, i) => (
-              <li key={i} style={{ fontSize: 12 }}>
-                {(f.name || '')} — {(f.format || '')}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-
-      <h2 style={{ margin: '16px 0 8px' }}>Tracks</h2>
-
-      {tracks.length === 0 ? (
-        <>
-          <div style={{ marginBottom: 12 }}>No individual tracks detected. Trying Archive player:</div>
-          <div style={{ position: 'relative', paddingTop: '56.25%' }}>
-            <iframe
-              src={`https://archive.org/embed/${identifier}`}
-              title="Archive.org player"
-              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
-              allow="autoplay"
-            />
+      <TrackSection aria-labelledby="track-heading">
+        <header>
+          <div>
+            <StateEyebrow>Recording contents</StateEyebrow>
+            <h2 id="track-heading">Track listing</h2>
           </div>
-          <div style={{ marginTop: 12 }}>
-            <a href={`https://archive.org/details/${identifier}`} target="_blank" rel="noreferrer">
-              View on Archive.org
-            </a>
-          </div>
-        </>
-      ) : (
-        <div style={{ display: 'grid', gap: 8 }}>
-          {tracks.map((t) => (
-            <div key={t.url} className="card" style={{ padding: 12 }}>
-              <div style={{ fontWeight: 600 }}>
-                {t.trackNum != null ? `${String(t.trackNum).padStart(2, '0')}. ` : ''}
-                {t.title}
-              </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-                {t.playable ? (
-                  <audio src={t.url} controls preload="none" style={{ width: '100%' }} />
-                ) : (
-                  <div style={{ opacity: 0.7, fontSize: 12 }}>Not browser-playable (use Open)</div>
-                )}
-                <a href={t.url} target="_blank" rel="noreferrer" className="btn">Open</a>
-                <AddToBuilder track={{ identifier, url: t.url, title: t.title, trackNum: t.trackNum, date: showDate, venue }} />
-              </div>
-              <div style={{ opacity: 0.6, fontSize: 12, marginTop: 4 }}>
-                {t.format}{t.length ? ` • ${t.length}` : ''}
-              </div>
+        </header>
+        <AvailabilityNote role="status">
+          <strong>{availabilityHeading(availability)}</strong>
+          <span>{availabilityCopy(availability)}</span>
+        </AvailabilityNote>
+        {tracks.length === 0 ? (
+          <p>No track descriptions are available for this recording.</p>
+        ) : (
+          trackGroups.map((group, groupIndex) => (
+            <div key={`${group.discNumber ?? 'unknown'}-${groupIndex}`}>
+              {group.discNumber !== null && <DiscHeading>Disc {group.discNumber}</DiscHeading>}
+              <TrackList start={group.entries[0].index + 1}>
+                {group.entries.map(({ track, index }) => {
+                  const duration = formatDuration(track.durationSeconds)
+                  return (
+                    <TrackListItem key={track.order}>
+                      <TrackOrder>{String(index + 1).padStart(2, '0')}</TrackOrder>
+                      <TrackTitle>{track.title ?? 'Title not listed'}</TrackTitle>
+                      {duration && <TrackDuration>{duration}</TrackDuration>}
+                    </TrackListItem>
+                  )
+                })}
+              </TrackList>
             </div>
-          ))}
-        </div>
-      )}
-
-      <div style={{ marginTop: 16 }}>
-        <a href={`https://archive.org/details/${identifier}`} target="_blank" rel="noreferrer">View on Archive.org</a>
-      </div>
-    </main>
+          ))
+        )}
+      </TrackSection>
+    </ShowShell>
   )
 }
