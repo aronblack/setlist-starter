@@ -22,7 +22,7 @@ function uid() {
 }
 
 export default function StudioPage() {
-  const { queue, current, playing, playAt, remove: removeFromQueue, clear: clearQueue } = usePlayer()
+  const { queue, remove: removeFromQueue, clear: clearQueue } = usePlayer()
   const [title, setTitle] = useState('My Setlist')
   const [items, setItems] = useState<BuilderItem[]>([])
 
@@ -117,11 +117,9 @@ export default function StudioPage() {
             <div style={{ opacity: 0.8, marginTop: 8 }}>Queue is empty. Add tracks from a show.</div>
           ) : (
             <ul style={{ marginTop: 8, display: 'grid', gap: 8 }}>
-              {queue.map((q, i) => {
-                const active = i === current
-                return (
+                {queue.map((q, index) => (
                   <li
-                    key={q.url || i}
+                  key={q.url || index}
                     className="row"
                     style={{
                       gap: 8,
@@ -129,19 +127,17 @@ export default function StudioPage() {
                       padding: 8,
                       border: '1px solid #eee',
                       borderRadius: 8,
-                      background: active ? 'rgba(0,0,0,0.04)' : 'transparent',
                     }}
                   >
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div
                         style={{
-                          fontWeight: active ? 700 : 600,
+                          fontWeight: 600,
                           whiteSpace: 'nowrap',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                         }}
                         title={q.title}
-                        onClick={() => playAt(i)}
                       >
                         {q.trackNum != null ? String(q.trackNum).padStart(2, '0') + '. ' : ''}
                         {q.title}
@@ -152,16 +148,12 @@ export default function StudioPage() {
                         </div>
                       )}
                     </div>
-                    <button className="btn" onClick={() => playAt(i)}>
-                      {active && playing ? 'Pause/Play' : 'Play'}
-                    </button>
                     <button className="btn" onClick={() => addFromQueue(q)}>
                       Add to Setlist
                     </button>
                     <button className="btn" onClick={() => removeFromQueue(q.url!)}>Remove</button>
                   </li>
-                )
-              })}
+                ))}
             </ul>
           )}
         </section>
@@ -174,10 +166,11 @@ export default function StudioPage() {
               Add all from Queue
             </button>
           </div>
-
-          <label style={{ fontSize: 12, opacity: 0.7 }}>Setlist name</label>
           <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Name your setlist" />
 
+          <p role="status" style={{ marginBottom: 0, opacity: 0.8 }}>
+            Legacy queue playback is temporarily unavailable. Queue and setlist editing remain available.
+          </p>
           <div className="card" style={{ marginTop: 10, padding: 8 }}>
             {!items.length && <div style={{ opacity: 0.8 }}>No songs yet. Add from the queue.</div>}
             {items.map((x, i) => (

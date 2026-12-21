@@ -1,7 +1,7 @@
 import { addQueueEntries, adjacentQueueEntryId, entryAfterRemoval, removeQueueEntry, reorderQueue, replaceQueue } from './queue'
 import { PLAYER_STORAGE_KEY, restorePlaybackSnapshot, serializePlaybackSnapshot } from './persistence'
 import { DEFAULT_PLAYBACK_STATE, denyPlaybackSource, denyPlaybackSourcePolicy } from './types'
-import type { PlaybackEvent, PlaybackMediaPort, PlaybackQueueEntry, PlaybackSourcePolicy, PlaybackSourceResolver, PlaybackState } from './types'
+import type { PlaybackEvent, PlaybackMediaPort, PlaybackMediaSession, PlaybackQueueEntry, PlaybackSourcePolicy, PlaybackSourceResolver, PlaybackState } from './types'
 
 function validatePlaybackSource(source: unknown, entry: PlaybackQueueEntry, policy: PlaybackSourcePolicy) {
   if (typeof source !== 'object' || source === null || Array.isArray(source)) {
@@ -18,7 +18,9 @@ function validatePlaybackSource(source: unknown, entry: PlaybackQueueEntry, poli
   } catch {
     throw new Error('Playback source URL is invalid')
   }
-  if (!url.protocol || !url.hostname || url.username || url.password || !policy.isAuthorized(url, entry)) {
+  const authorized = policy.isAuthorized(url, entry)
+  const authorizedBlob = url.protocol === 'blob:' && authorized
+  if (!url.protocol || (!url.hostname && !authorizedBlob) || url.username || url.password || !authorized) {
     throw new Error('Playback source is not authorized')
   }
 
@@ -59,6 +61,7 @@ export class PlaybackEngine {
   private readonly sourcePolicy: PlaybackSourcePolicy
   private readonly storage: PlaybackStorage | null
   private readonly onStateChange: ((state: PlaybackState) => void) | undefined
+  private readonly subscribers = new Set<() => void>()
   private state = DEFAULT_PLAYBACK_STATE
   private requestGeneration = 0
   private resolverController: AbortController | null = null
@@ -79,6 +82,11 @@ export class PlaybackEngine {
     return this.state
   }
 
+  subscribe = (listener: () => void): (() => void) => {
+    this.subscribers.add(listener)
+    return () => this.subscribers.delete(listener)
+  }
+
   getMediaSessionId(): number | null {
     return this.activeMediaSessionId
   }
@@ -93,6 +101,7 @@ export class PlaybackEngine {
         }
       } catch {}
     }
+    this.media.setSession?.(null)
     this.media.pause()
     this.media.setSource(null)
     this.media.setVolume(this.state.volume)
@@ -171,10 +180,13 @@ export class PlaybackEngine {
         this.sourcePolicy
       )
       if (!this.isCurrent(generation, controller, entry.entryId)) return
-      if (this.resolvedSource !== source) this.media.setSource(source)
+      const session: PlaybackMediaSession = { entryId: entry.entryId, sessionId: generation }
+      const sourceChanged = this.resolvedSource !== source || this.resolvedEntryId !== entry.entryId
+      this.activeMediaSessionId = generation
+      if (sourceChanged) this.media.setSource(source, session)
+      else this.media.setSession?.(session)
       this.resolvedSource = source
       this.resolvedEntryId = entry.entryId
-      this.activeMediaSessionId = generation
       this.media.seek(this.state.positionSeconds)
       this.media.setVolume(this.state.volume)
       this.media.setMuted(this.state.muted)
@@ -187,6 +199,7 @@ export class PlaybackEngine {
     } catch (error) {
       if (!this.isCurrent(generation, controller, entry.entryId)) return
       this.activeMediaSessionId = null
+      this.media.setSession?.(null)
       try { this.media.pause() } catch {}
       const message = error instanceof Error ? error.message : 'Playback is unavailable'
       this.commit({ ...this.state, status: 'error', error: message })
@@ -196,6 +209,7 @@ export class PlaybackEngine {
   pause(): void {
     this.invalidateResolution()
     this.activeMediaSessionId = null
+    this.media.setSession?.(null)
     this.media.pause()
     if (this.state.activeEntryId) this.commit({ ...this.state, status: 'paused' })
   }
@@ -262,13 +276,21 @@ export class PlaybackEngine {
         this.commit({ ...this.state, status: 'error', error: message })
       }
       return
+    } else if (event.type === 'loading') {
+      this.commit({ ...this.state, status: 'loading' })
     } else if (event.type === 'waiting') {
       this.commit({ ...this.state, status: 'buffering' })
     } else if (event.type === 'playing') {
       this.commit({ ...this.state, status: 'playing' })
+    } else if (event.type === 'paused') {
+      this.invalidateResolution()
+      this.activeMediaSessionId = null
+      this.media.setSession?.(null)
+      this.commit({ ...this.state, status: 'paused' })
     } else if (event.type === 'error') {
       this.invalidateResolution()
       this.activeMediaSessionId = null
+      this.media.setSession?.(null)
       try { this.media.pause() } catch {}
       this.commit({ ...this.state, status: 'error', error: event.message })
     } else {
@@ -287,6 +309,7 @@ export class PlaybackEngine {
     this.disposed = true
     this.invalidateResolution()
     this.clearResolvedSource()
+    this.media.setSession?.(null)
     this.media.pause()
     this.media.setSource(null)
   }
@@ -301,6 +324,7 @@ export class PlaybackEngine {
     this.resolvedEntryId = null
     this.resolvedSource = null
     this.activeMediaSessionId = null
+    this.media.setSession?.(null)
   }
 
   private isCurrent(generation: number, controller: AbortController, entryId: string): boolean {
@@ -317,5 +341,8 @@ export class PlaybackEngine {
       this.storage?.setItem(PLAYER_STORAGE_KEY, serializePlaybackSnapshot(state))
     } catch {}
     try { this.onStateChange?.(state) } catch {}
+    for (const listener of this.subscribers) {
+      try { listener() } catch {}
+    }
   }
 }

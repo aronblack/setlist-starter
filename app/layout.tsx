@@ -2,6 +2,7 @@ import './globals.css'
 import type { Metadata } from 'next'
 import MainNav from '@/app/components/MainNav'
 import PlayerProvider from '@/app/components/PlayerProvider'
+import PlaybackProvider from '@/app/components/PlaybackProvider'
 import Providers from './providers'
 
 export const metadata: Metadata = {
@@ -15,10 +16,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <Providers>
           <PlayerProvider>
-            <MainNav />
-            <div style={{ paddingTop: 8 }}>
-              {children}
-            </div>
+            <PlaybackProvider>
+              <MainNav />
+              <div style={{ paddingTop: 8 }}>
+                {children}
+              </div>
+            </PlaybackProvider>
           </PlayerProvider>
         </Providers>
       </body>

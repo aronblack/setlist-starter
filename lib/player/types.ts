@@ -35,6 +35,11 @@ export interface PlaybackSource {
   url: string
 }
 
+export interface PlaybackMediaSession {
+  entryId: string
+  sessionId: number
+}
+
 export interface PlaybackSourcePolicy {
   isAuthorized(url: URL, entry: PlaybackQueueEntry): boolean
 }
@@ -45,7 +50,8 @@ export interface PlaybackSourceResolver {
 
 export interface PlaybackMediaPort {
   /** Passing null clears the currently assigned media source. */
-  setSource(source: PlaybackSource | null): void
+  setSource(source: PlaybackSource | null, session?: PlaybackMediaSession): void
+  setSession?(session: PlaybackMediaSession | null): void
   play(): Promise<void>
   pause(): void
   seek(positionSeconds: number): void
@@ -55,8 +61,10 @@ export interface PlaybackMediaPort {
 
 export type PlaybackEvent =
   | { type: 'time'; positionSeconds: number; durationSeconds: number | null }
+  | { type: 'loading' }
   | { type: 'waiting' }
   | { type: 'playing' }
+  | { type: 'paused' }
   | { type: 'ended' }
   | { type: 'error'; message: string }
 

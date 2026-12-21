@@ -37,11 +37,13 @@ export default function BuilderQueue() {
         {items.map(i => (
           <li key={i.url} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 0' }}>
             <span style={{ flex: 1 }}>{i.title}</span>
-            <audio src={i.url} controls preload="none" style={{ width: 240 }} />
             <button className="btn" onClick={() => remove(i.url)}>Remove</button>
           </li>
         ))}
       </ul>
+      <p role="status" style={{ marginBottom: 0, opacity: 0.8 }}>
+        Legacy queue playback is temporarily unavailable. Saved queue items and builder drafts remain unchanged.
+      </p>
     </div>
   )
 }
