@@ -124,6 +124,8 @@ function classifyAccess(
     else if (value === undefined) malformedEvidence = true
   }
 
+  if (parseBooleanEvidence(metadata['access-restricted-item']) === undefined) malformedEvidence = true
+
   const priority: Readonly<Record<ArchiveAccessStatus, number>> = {
     private: 7,
     restricted: 6,
@@ -323,7 +325,7 @@ function normalizeTracks(
     const hasOriginalReference = Object.prototype.hasOwnProperty.call(file, 'original')
     const originalReference = typeof file.original === 'string' ? file.original : null
     const privateEvidence = parseBooleanEvidence(file.private)
-    const filePrivate = privateEvidence === true || privateEvidence === false ? privateEvidence : null
+    const filePrivate = privateEvidence === undefined ? true : privateEvidence
     const identity = JSON.stringify([audioFile.filename, discNumber, trackNumber, title, durationSeconds, source, originalReference, filePrivate])
     const duplicateKey = JSON.stringify(file)
     if (!candidates.has(duplicateKey)) {

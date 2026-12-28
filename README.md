@@ -32,5 +32,6 @@ Read [PROJECT.md](PROJECT.md), [AGENTS.md](AGENTS.md), [the audit](docs/PHASE-0-
 - For a fresh disposable database only, first apply the starter schema at `supabase/sql/001_init.sql`, then the incremental migration and the rollback-only SQL test in `tests/security-sql.phase0.sql`. See comments in those files. Never run the fixture test in production.
 - Configure the Supabase allowed callback URL at `/auth/callback` for each intended environment. OAuth and magic links still require real provider/session testing.
 - Direct Archive playback eligibility and recording rights must be verified before release.
+- Opaque track IDs are descriptive identifiers, not authorization or proof of playback eligibility. For tracks without uniquely validated original-file lineage, the fallback identity includes mutable metadata such as title and duration, so later Archive metadata changes can change the ID and leave saved draft references unresolved. No Archive playback resolver is integrated.
 
 Work in branches and draft PRs; production main is not a testing environment.

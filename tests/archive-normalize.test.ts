@@ -442,7 +442,11 @@ describe('normalizeArchiveRecording', () => {
     ['public overridden by missing lookup', { access_status: 'public' }, 'missing', { lookupStatus: 'missing' }],
     ['public overridden by unavailable lookup', { access_status: 'public' }, 'unavailable', { lookupStatus: 'unavailable' }],
     ['malformed status alongside public', { access_status: 'public', access: 'unexpected-value' }, 'ambiguous', undefined],
-    ['malformed flag alongside public', { access_status: 'public', downloadable: 'sometimes' }, 'ambiguous', undefined]
+    ['malformed flag alongside public', { access_status: 'public', downloadable: 'sometimes' }, 'ambiguous', undefined],
+    ['malformed item restriction', { 'access-restricted-item': 'yes' }, 'ambiguous', undefined],
+    ['malformed item restriction alongside public', { access_status: 'public', 'access-restricted-item': 'yes' }, 'ambiguous', undefined],
+    ['explicitly unrestricted item alongside public', { access_status: 'public', 'access-restricted-item': 'false' }, 'public', undefined],
+    ['restricted status with malformed item restriction', { access_status: 'restricted', 'access-restricted-item': 'yes' }, 'restricted', undefined]
   ] as const)('aggregates access evidence: %s', (_label, metadata, expectedStatus, options) => {
     const normalized = normalizeArchiveRecording(identifier, metadataResponse({
       metadata,
@@ -454,6 +458,22 @@ describe('normalizeArchiveRecording', () => {
     expect(normalized.recording.downloadEligibility).not.toBe('eligible')
     expect(normalized.tracks[0].playbackEligibility).not.toBe('eligible')
     expect(normalized.tracks[0].downloadEligibility).not.toBe('eligible')
+    expect(normalized.tracks[0].playbackUrl).toBeNull()
+  })
+
+  it.each([
+    ['true', true, 'public'],
+    ['false', false, 'public'],
+    ['yes', null, 'ambiguous']
+  ] as const)('preserves item restriction evidence %s without inferring playback rights', (value, restricted, status) => {
+    const normalized = normalizeArchiveRecording(identifier, metadataResponse({
+      metadata: { access_status: 'public', 'access-restricted-item': value },
+      files: [{ name: 'track.mp3' }]
+    }))
+    expect(normalized.recording.accessRestrictedItem).toBe(restricted)
+    expect(normalized.recording.accessStatus).toBe(status)
+    expect(normalized.recording.playbackEligibility).toBe('unknown')
+    expect(normalized.tracks[0].playbackEligibility).toBe('unknown')
     expect(normalized.tracks[0].playbackUrl).toBeNull()
   })
 

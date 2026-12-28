@@ -129,7 +129,8 @@ describe('GET /api/item', () => {
     ['private', { access_status: 'private' }, 'restricted'],
     ['unavailable', { access_status: 'unavailable' }, 'unavailable'],
     ['ambiguous', { access_status: 'ambiguous' }, 'ambiguous'],
-    ['explicit access-restricted item', { 'access-restricted-item': 'true' }, 'restricted']
+    ['explicit access-restricted item', { 'access-restricted-item': 'true' }, 'restricted'],
+    ['malformed item restriction', { access_status: 'public', 'access-restricted-item': 'yes' }, 'ambiguous']
   ] as const)('redacts %s metadata and tracks', async (_label, metadata, availability) => {
     stubFetch(jsonResponse({
       metadata: { title: 'Sensitive title', venue: 'Sensitive venue', ...metadata },

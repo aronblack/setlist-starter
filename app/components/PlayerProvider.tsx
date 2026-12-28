@@ -1,5 +1,5 @@
 'use client'
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 export type QueueItem = {
   identifier: string
@@ -39,24 +39,37 @@ export function usePlayer(): Ctx {
 
 const KEY_QUEUE = 'gd:builder:queue'
 
+export function persistLegacyQueueChange(storage: Pick<Storage, 'setItem'>, queue: QueueItem[], loaded: boolean, revision: number, savedRevision: number): number {
+  if (!loaded || revision === savedRevision) return savedRevision
+  try { storage.setItem(KEY_QUEUE, JSON.stringify(queue)) } catch {}
+  return revision
+}
+
 export default function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [queue, setQueue] = useState<QueueItem[]>([])
+  const [queueLoaded, setQueueLoaded] = useState(false)
+  const [queueRevision, setQueueRevision] = useState(0)
+  const savedRevision = useRef(0)
   const [current] = useState(0)
   const [playing] = useState(false)
 
   useEffect(() => {
     try {
       const q = JSON.parse(localStorage.getItem(KEY_QUEUE) || '[]')
-      if (Array.isArray(q)) setQueue(q)
+      if (Array.isArray(q)) {
+        setQueue(q)
+        setQueueLoaded(true)
+      }
     } catch {}
   }, [])
   useEffect(() => {
-    localStorage.setItem(KEY_QUEUE, JSON.stringify(queue))
-  }, [queue])
+    try { savedRevision.current = persistLegacyQueueChange(localStorage, queue, queueLoaded, queueRevision, savedRevision.current) } catch {}
+  }, [queue, queueLoaded, queueRevision])
 
   const api = useMemo<Ctx>(() => ({
     queue, current, playing,
     enqueue: (item) => {
+      setQueueRevision(revision => revision + 1)
       setQueue(q => {
         const toAdd = Array.isArray(item) ? item : [item]
         const map = new Map(q.map(x => [x.url, x]))
@@ -64,8 +77,8 @@ export default function PlayerProvider({ children }: { children: React.ReactNode
         return Array.from(map.values())
       })
     },
-    remove: (url) => setQueue(q => q.filter(x => x.url !== url)),
-    clear: () => setQueue([]),
+    remove: (url) => { setQueueRevision(revision => revision + 1); setQueue(q => q.filter(x => x.url !== url)) },
+    clear: () => { setQueueRevision(revision => revision + 1); setQueue([]) },
     playAt: () => {},
     toggle: () => {},
     next: () => {},

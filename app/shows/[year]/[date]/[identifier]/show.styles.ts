@@ -229,11 +229,20 @@ export const DiscHeading = styled.h3`
 
 export const TrackListItem = styled.li`
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  grid-template-columns: 2rem minmax(0, 1fr) auto auto;
   align-items: start;
   gap: 12px;
   border-bottom: 1px solid rgb(65 68 58 / 72%);
   padding: 13px 4px;
+
+  @media (max-width: 600px) {
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+
+    > div {
+      grid-column: 2 / -1;
+      justify-self: start;
+    }
+  }
 `
 
 export const TrackOrder = styled.span`
@@ -256,6 +265,14 @@ export const TrackDuration = styled.span`
   font-size: 0.76rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
+`
+
+export const TrackUnavailable = styled.span`
+  max-width: 9rem;
+  color: #d3cbbb;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  @media (max-width: 600px) { grid-column: 2 / -1; max-width: none; }
 `
 
 export const LoadingLayout = styled.section`

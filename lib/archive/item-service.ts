@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { ArchiveInputError, ArchiveResponseTooLargeError, ArchiveUpstreamError } from './errors'
 import { createArchiveClient, validateArchiveIdentifier } from './client'
 import { normalizeArchiveRecording } from './normalize'
@@ -23,6 +24,7 @@ export interface ArchiveItemRecording {
 }
 
 export interface ArchiveItemTrack {
+  id?: string
   title: string | null
   discNumber: number | null
   trackNumber: number | null
@@ -74,7 +76,11 @@ function mapArchiveError(error: unknown): ArchiveItemFailure {
   return failure(500, 'internal_error', 'Unable to process this request')
 }
 
-export async function getArchiveItem(identifier: string | null): Promise<ArchiveItemResult> {
+function descriptiveTrackIdentity(id: string): string {
+  return `archive-sha256:${createHash('sha256').update(id, 'utf8').digest('hex')}`
+}
+
+export async function getArchiveItem(identifier: string | null, options?: { includeTrackIds?: boolean }): Promise<ArchiveItemResult> {
   if (identifier === null) {
     return { ok: false, ...failure(400, 'missing_id', 'An Archive identifier is required') }
   }
@@ -104,11 +110,14 @@ export async function getArchiveItem(identifier: string | null): Promise<Archive
     const isUnavailable = recording.accessStatus === 'unavailable'
     const isAmbiguous = recording.accessStatus === 'ambiguous'
     const isRedacted = isRestricted || isUnavailable || isAmbiguous
+    const identityCounts = new Map<string, number>()
+    for (const track of normalized.tracks) identityCounts.set(track.id, (identityCounts.get(track.id) ?? 0) + 1)
     const tracks = isRedacted
       ? []
       : normalized.tracks
         .filter(track => track.selectedFormat !== null)
-        .map(({ title, discNumber, trackNumber, durationSeconds, order }) => ({
+        .map(({ id, title, discNumber, trackNumber, durationSeconds, order }) => ({
+          ...(options?.includeTrackIds && identityCounts.get(id) === 1 ? { id: descriptiveTrackIdentity(id) } : {}),
           title,
           discNumber,
           trackNumber,

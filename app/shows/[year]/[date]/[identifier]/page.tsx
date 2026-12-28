@@ -5,6 +5,8 @@ import {
   type ArchiveItemRecording,
   type ArchiveItemTrack
 } from '@/lib/archive/item-service'
+import AddStudioTrack from '@/app/components/AddStudioTrack'
+import { archiveTrackForDraft } from '@/lib/builder/archive-track'
 import {
   ArchiveLink,
   AvailabilityNote,
@@ -25,6 +27,7 @@ import {
   TrackListItem,
   TrackOrder,
   TrackSection,
+  TrackUnavailable,
   TrackTitle
 } from './show.styles'
 
@@ -170,7 +173,7 @@ export default async function ShowPage({
   params: Promise<{ year: string; date: string; identifier: string }>
 }) {
   const { identifier } = await params
-  const result = await getArchiveItem(identifier)
+  const result = await getArchiveItem(identifier, { includeTrackIds: true })
 
   if (!result.ok) {
     const state = failureCopy(result)
@@ -242,6 +245,7 @@ export default async function ShowPage({
                       <TrackOrder>{String(index + 1).padStart(2, '0')}</TrackOrder>
                       <TrackTitle>{track.title ?? 'Title not listed'}</TrackTitle>
                       {duration && <TrackDuration>{duration}</TrackDuration>}
+                      {track.id ? <AddStudioTrack track={archiveTrackForDraft(recording, track)} title={track.title ?? 'Untitled track'} /> : <TrackUnavailable>Not available to add</TrackUnavailable>}
                     </TrackListItem>
                   )
                 })}

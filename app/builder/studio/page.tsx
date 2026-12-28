@@ -1,213 +1,259 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
-import { usePlayer } from '@/app/components/PlayerProvider'
+import Link from 'next/link'
+import { useEffect, useRef, useState } from 'react'
+import { usePlaybackController, usePlaybackRuntimeStatus } from '@/app/components/PlaybackProvider'
+import { DRAFT_CHANGED_EVENT, DRAFT_KEY, DRAFT_READ_ONLY_MESSAGE, DRAFT_SAVE_ERROR_MESSAGE, duplicateItem, durationSummary, emptyDraft, formatDuration, LEGACY_ITEMS_KEY, loadDraft, moveItem, positionFeedback, queueFromDraft, readSynchronizedDraft, removalFeedback, removeItem, SECTIONS, updateSynchronizedDraft, withSynchronizedDraft } from '@/lib/builder/draft'
+import type { Draft, DraftItem, Section } from '@/lib/builder/draft'
+import { createDevToneQueue } from '@/lib/player/dev-tones'
+import { Actions, Button, DraftHeader, Empty, Heading, Item, ItemActions, ItemInfo, Label, Notice, SectionBlock, SectionHeader, Shell, Summary, TitleInput } from './studio.styles'
 
-type BuilderItem = {
-  id: string
-  title: string
-  segue: boolean
-  url?: string
-  identifier?: string
-  trackNum?: number | null
-  date?: string
-  venue?: string
-}
-
-const KEY_ITEMS = 'gd:builder:items'
-const KEY_META = 'gd:builder:meta'
-
-function uid() {
-  return Math.random().toString(36).slice(2)
+function makeId() {
+  return crypto.randomUUID()
 }
 
 export default function StudioPage() {
-  const { queue, remove: removeFromQueue, clear: clearQueue } = usePlayer()
+  const controller = usePlaybackController()
+  const runtime = usePlaybackRuntimeStatus()
+  const [draft, setDraft] = useState<Draft>(emptyDraft)
+  const [ready, setReady] = useState(false)
+  const [message, setMessage] = useState('Loading local draft')
+  const [blocked, setBlocked] = useState(false)
+  const [pendingWrites, setPendingWrites] = useState(0)
+  const [loadingQueue, setLoadingQueue] = useState(false)
   const [title, setTitle] = useState('My Setlist')
-  const [items, setItems] = useState<BuilderItem[]>([])
+  const [focusTarget, setFocusTarget] = useState<string | null>(null)
+  const draftRef = useRef(draft)
+  const titleRef = useRef<HTMLInputElement>(null)
+  const titleRevision = useRef(0)
+  const pendingTitles = useRef(0)
+  const pendingWritesRef = useRef(0)
+  const loadingQueueRef = useRef(false)
+  const rowRefs = useRef(new Map<string, HTMLLIElement>())
+  const origin = useRef({})
+  const dragging = useRef<string | null>(null)
 
-  // Load/persist builder draft
   useEffect(() => {
-    try {
-      const meta = JSON.parse(localStorage.getItem(KEY_META) || '{}')
-      if (meta?.title) setTitle(meta.title)
-    } catch {}
-    try {
-      const saved = JSON.parse(localStorage.getItem(KEY_ITEMS) || '[]')
-      if (Array.isArray(saved)) setItems(saved)
-    } catch {}
+    let active = true
+    const read = async () => {
+      try {
+        const locks = navigator.locks ?? null
+        const loaded = await readSynchronizedDraft(window.localStorage, locks, makeId)
+        if (!active) return
+        draftRef.current = loaded.draft
+        setDraft(loaded.draft)
+        if (document.activeElement !== titleRef.current) setTitle(loaded.draft.title)
+        setBlocked(!locks)
+        setMessage(!locks ? DRAFT_READ_ONLY_MESSAGE : loaded.migrated ? 'Legacy draft preserved. Re-add tracks from recordings to load them into the player.' : 'Saved on this device')
+      } catch {
+        if (!active) return
+        setBlocked(true)
+        setMessage('Draft could not be opened. Existing data has not been changed; allow site storage, check available space, or recover the original draft.')
+      }
+      if (active) setReady(true)
+    }
+    void read()
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === DRAFT_KEY || event.key === null) void read()
+    }
+    const onDraftChanged = (event: Event) => {
+      if ((event as CustomEvent).detail !== origin.current) void read()
+    }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener(DRAFT_CHANGED_EVENT, onDraftChanged)
+    return () => {
+      active = false
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener(DRAFT_CHANGED_EVENT, onDraftChanged)
+    }
   }, [])
-  useEffect(() => {
-    localStorage.setItem(KEY_META, JSON.stringify({ title }))
-  }, [title])
-  useEffect(() => {
-    localStorage.setItem(KEY_ITEMS, JSON.stringify(items))
-  }, [items])
 
-  // Builder helpers
-  const addFromQueue = (q: any) => {
-    setItems(xs =>
-      xs.concat({
-        id: uid(),
-        title: q.title || q.url || 'Track',
-        segue: false,
-        url: q.url,
-        identifier: q.identifier,
-        trackNum: q.trackNum,
-        date: q.date,
-        venue: q.venue,
+  useEffect(() => {
+    if (!focusTarget) return
+    if (focusTarget === 'title') titleRef.current?.focus()
+    else (rowRefs.current.get(focusTarget)?.querySelector('select') ?? titleRef.current)?.focus()
+    setFocusTarget(null)
+  }, [draft, focusTarget])
+
+  const update = async (change: (current: Draft) => Draft, feedback?: (next: Draft) => { message: string; focus: string }) => {
+    if (!ready || blocked || loadingQueueRef.current) return false
+    pendingWritesRef.current += 1
+    setPendingWrites(pendingWritesRef.current)
+    try {
+      const next = await updateSynchronizedDraft(window.localStorage, navigator.locks ?? null, makeId, change)
+      draftRef.current = next
+      setDraft(next)
+      const result = feedback?.(next)
+      if (result) setFocusTarget(result.focus)
+      setMessage(result?.message ?? 'Saved on this device')
+      window.dispatchEvent(new CustomEvent(DRAFT_CHANGED_EVENT, { detail: origin.current }))
+      return true
+    } catch {
+      setMessage(DRAFT_SAVE_ERROR_MESSAGE)
+      return false
+    } finally {
+      pendingWritesRef.current -= 1
+      setPendingWrites(pendingWritesRef.current)
+    }
+  }
+
+  const move = (item: DraftItem, direction: -1 | 1) => {
+    void update(current => {
+      const target = current.items.find(entry => entry.id === item.id)
+      if (!target) return current
+      const sectionItems = current.items.filter(entry => entry.section === target.section)
+      const index = sectionItems.findIndex(entry => entry.id === item.id)
+      if (index + direction < 0 || index + direction >= sectionItems.length) return current
+      const before = direction === -1 ? sectionItems[index - 1].id : sectionItems[index + 2]?.id
+      return moveItem(current, item.id, target.section, before)
+    }, next => positionFeedback(next, item.id))
+  }
+
+  const loadQueue = async () => {
+    if (blocked || pendingWritesRef.current || loadingQueueRef.current) return
+    loadingQueueRef.current = true
+    setLoadingQueue(true)
+    try {
+      const result = await withSynchronizedDraft(window.localStorage, navigator.locks ?? null, makeId, latest => {
+        const queue = queueFromDraft(latest)
+        if (queue.length) controller.replace(queue)
+        return { latest, count: queue.length }
       })
-    )
+      draftRef.current = result.latest
+      setDraft(result.latest)
+      if (document.activeElement !== titleRef.current) setTitle(result.latest.title)
+      if (!result.count) setMessage('No identified tracks to load. Legacy entries must be re-added from a recording.')
+      else {
+        const skipped = result.latest.items.length - result.count
+        setMessage(`Loaded ${result.count} ${result.count === 1 ? 'track' : 'tracks'} into the player${skipped ? `; ${skipped} legacy entries excluded` : ''}. Playback authorization remains unchanged.`)
+      }
+    } catch {
+      setMessage('The player queue could not be loaded. Allow site storage and use a browser that supports Web Locks over HTTPS.')
+    } finally {
+      loadingQueueRef.current = false
+      setLoadingQueue(false)
+    }
   }
-  const addAllFromQueue = () => {
-    if (!queue.length) return
-    setItems(xs =>
-      xs.concat(
-        queue.map(q => ({
-          id: uid(),
-          title: q.title || q.url || 'Track',
-          segue: false,
-          url: q.url,
-          identifier: q.identifier,
-          trackNum: q.trackNum,
-          date: q.date,
-          venue: q.venue,
-        }))
-      )
-    )
-  }
-  const removeItem = (id: string) => setItems(xs => xs.filter(x => x.id !== id))
-  const toggleSegue = (id: string) =>
-    setItems(xs => xs.map(x => (x.id === id ? { ...x, segue: !x.segue } : x)))
-  const move = (id: string, dir: -1 | 1) =>
-    setItems(xs => {
-      const i = xs.findIndex(x => x.id === id)
-      if (i < 0) return xs
-      const j = i + dir
-      if (j < 0 || j >= xs.length) return xs
-      const next = xs.slice()
-      const [row] = next.splice(i, 1)
-      next.splice(j, 0, row)
-      return next
-    })
 
-  const total = useMemo(() => items.length, [items])
+  const addTones = () => {
+    update(current => ({
+      ...current,
+      items: [...current.items, ...createDevToneQueue().map(({ entryId: _entryId, ...identity }) => ({
+        id: makeId(), section: 'Set One' as const, title: identity.title, segue: false, identity, legacy: false
+      }))]
+    }))
+  }
+
+  const importLegacyQueue = () => {
+    try {
+      const saved = window.localStorage.getItem('gd:builder:queue')
+      if (!saved) {
+        setMessage('No legacy playlist found.')
+        return
+      }
+      const { draft: legacy } = loadDraft({
+        getItem: key => key === LEGACY_ITEMS_KEY ? saved : null,
+        setItem: () => {}
+      }, makeId)
+      if (!legacy.items.length) {
+        setMessage('No legacy playlist tracks found.')
+        return
+      }
+      update(current => ({ ...current, items: [...current.items, ...legacy.items] }))
+    } catch {
+      setMessage('The legacy playlist could not be imported. Its original data remains unchanged.')
+    }
+  }
 
   return (
-    <main className="container" style={{ paddingBottom: 72 }}>
-      <h1>Studio</h1>
-      <div
-        style={{
-          display: 'grid',
-          gap: 12,
-          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-          alignItems: 'start',
-        }}
-      >
-        {/* Playlist/Queue Panel */}
-        <section className="card" style={{ padding: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={{ margin: 0 }}>Playlist Queue</h2>
-            <button className="btn" onClick={clearQueue} disabled={!queue.length}>
-              Clear
-            </button>
-          </div>
+    <Shell>
+      <DraftHeader>
+        <div>
+          <Label>THE SETLIST STUDIO / LOCAL DRAFT</Label>
+          <Heading>Make your own show.</Heading>
+          <p>Gather performances from the Archive and arrange them your way.</p>
+        </div>
+        <Link href='/explore'>Explore recordings <span aria-hidden='true'>→</span></Link>
+      </DraftHeader>
 
-          {!queue.length ? (
-            <div style={{ opacity: 0.8, marginTop: 8 }}>Queue is empty. Add tracks from a show.</div>
-          ) : (
-            <ul style={{ marginTop: 8, display: 'grid', gap: 8 }}>
-                {queue.map((q, index) => (
-                  <li
-                  key={q.url || index}
-                    className="row"
-                    style={{
-                      gap: 8,
-                      alignItems: 'center',
-                      padding: 8,
-                      border: '1px solid #eee',
-                      borderRadius: 8,
-                    }}
-                  >
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontWeight: 600,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                        title={q.title}
-                      >
-                        {q.trackNum != null ? String(q.trackNum).padStart(2, '0') + '. ' : ''}
-                        {q.title}
-                      </div>
-                      {(q.date || q.venue) && (
-                        <div style={{ opacity: 0.7, fontSize: 12 }}>
-                          {[q.date, q.venue].filter(Boolean).join(' — ')}
-                        </div>
-                      )}
-                    </div>
-                    <button className="btn" onClick={() => addFromQueue(q)}>
-                      Add to Setlist
-                    </button>
-                    <button className="btn" onClick={() => removeFromQueue(q.url!)}>Remove</button>
-                  </li>
+      <Summary>
+        <div>
+          <label htmlFor='setlist-title'>SETLIST NAME</label>
+          <TitleInput ref={titleRef} id='setlist-title' value={title} maxLength={500} disabled={!ready || blocked || loadingQueue} onChange={event => {
+            const value = event.target.value
+            const revision = ++titleRevision.current
+            pendingTitles.current += 1
+            setTitle(value)
+            void update(current => ({ ...current, title: value })).then(saved => {
+              pendingTitles.current -= 1
+              if (!saved && revision === titleRevision.current) setTitle(draftRef.current.title)
+              else if (pendingTitles.current === 0 && document.activeElement !== titleRef.current) setTitle(draftRef.current.title)
+            })
+          }} onBlur={() => { if (pendingTitles.current === 0) setTitle(draftRef.current.title) }} />
+        </div>
+        <div><Label>TRACKS</Label><strong>{draft.items.length}</strong></div>
+        <div><Label>TOTAL TIME</Label><strong>{durationSummary(draft.items)}</strong></div>
+        <Button type='button' onClick={() => void loadQueue()} disabled={!ready || blocked || loadingQueue || pendingWrites > 0 || runtime !== 'ready' || !draft.items.length}>Load into player</Button>
+      </Summary>
+      <Notice role='status' aria-live='polite'>{message}</Notice>
+      <Notice>Archive listening rights are not yet verified. Loading a track does not authorize playback.</Notice>
+      <Notice>Use the player in one tab at a time. Player changes in another tab can overwrite the saved player queue; your draft remains separate.</Notice>
+
+      {SECTIONS.map((section, sectionIndex) => {
+        const entries = draft.items.filter(item => item.section === section)
+        return (
+          <SectionBlock key={section} onDragOver={event => event.preventDefault()} onDrop={event => {
+            event.preventDefault()
+            const id = dragging.current
+            dragging.current = null
+            if (id) update(current => moveItem(current, id, section))
+          }}>
+            <SectionHeader>
+              <div><Label>PART {String(sectionIndex + 1).padStart(2, '0')}</Label><h2>{section}</h2></div>
+              <span>{entries.length} {entries.length === 1 ? 'track' : 'tracks'} / {durationSummary(entries)}</span>
+            </SectionHeader>
+            {entries.length === 0 ? <Empty>No tracks in this section.</Empty> : (
+              <ol>
+                {entries.map((item, index) => (
+                  <Item key={item.id} ref={element => { if (element) rowRefs.current.set(item.id, element); else rowRefs.current.delete(item.id) }} draggable={!blocked && !loadingQueue} onDragStart={() => { dragging.current = item.id }} onDragEnd={() => { dragging.current = null }} onDragOver={event => event.preventDefault()} onDrop={event => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    const id = dragging.current
+                    dragging.current = null
+                    if (id) update(current => moveItem(current, id, section, item.id))
+                  }}>
+                    <span aria-hidden='true'>{String(index + 1).padStart(2, '0')}</span>
+                    <ItemInfo>
+                      <strong>{item.title}</strong>
+                      <small>{item.legacy ? [item.legacyContext?.date, item.legacyContext?.venue, 'Legacy entry: re-add from recording to play'].filter(Boolean).join(' / ') : [item.identity?.date, item.identity?.venue, item.identity?.sourceType].filter(Boolean).join(' / ') || 'Recording details not listed'}{item.segue ? ' / Segue' : ''}</small>
+                    </ItemInfo>
+                    <span>{formatDuration(item.identity?.durationSeconds ?? null)}</span>
+                    <ItemActions>
+                      <button type='button' title='Move up' aria-label={`Move ${item.title} up`} disabled={blocked || loadingQueue || index === 0} onClick={() => move(item, -1)}>↑</button>
+                      <button type='button' title='Move down' aria-label={`Move ${item.title} down`} disabled={blocked || loadingQueue || index === entries.length - 1} onClick={() => move(item, 1)}>↓</button>
+                      <label><span className='sr-only'>Move {item.title} to section</span><select value={section} disabled={blocked || loadingQueue} onChange={event => { const destination = event.target.value as Section; void update(current => moveItem(current, item.id, destination), next => positionFeedback(next, item.id)) }}>{SECTIONS.map(option => <option key={option}>{option}</option>)}</select></label>
+                      <button type='button' title='Toggle segue' aria-label={`Toggle segue for ${item.title}`} aria-pressed={item.segue} disabled={blocked || loadingQueue} onClick={() => update(current => ({ ...current, items: current.items.map(entry => entry.id === item.id ? { ...entry, segue: !entry.segue } : entry) }))}>→</button>
+                      <button type='button' title='Duplicate' aria-label={`Duplicate ${item.title}`} disabled={blocked || loadingQueue} onClick={() => update(current => duplicateItem(current, item.id, makeId()))}>⧉</button>
+                      <button type='button' title='Remove' aria-label={`Remove ${item.title}`} disabled={blocked || loadingQueue} onClick={() => {
+                        let feedback = { message: 'Track is no longer in the draft.', focus: 'title' }
+                        void update(current => {
+                          feedback = removalFeedback(current, item.id)
+                          return removeItem(current, item.id)
+                        }, () => feedback)
+                      }}>×</button>
+                    </ItemActions>
+                  </Item>
                 ))}
-            </ul>
-          )}
-        </section>
-
-        {/* Builder Panel */}
-        <section className="card" style={{ padding: 12 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-            <h2 style={{ margin: 0, flex: 1 }}>Setlist Builder</h2>
-            <button className="btn" onClick={addAllFromQueue} disabled={!queue.length}>
-              Add all from Queue
-            </button>
-          </div>
-          <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Name your setlist" />
-
-          <p role="status" style={{ marginBottom: 0, opacity: 0.8 }}>
-            Legacy queue playback is temporarily unavailable. Queue and setlist editing remain available.
-          </p>
-          <div className="card" style={{ marginTop: 10, padding: 8 }}>
-            {!items.length && <div style={{ opacity: 0.8 }}>No songs yet. Add from the queue.</div>}
-            {items.map((x, i) => (
-              <div
-                key={x.id}
-                className="row"
-                style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 0' }}
-              >
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {i + 1}. {x.title}
-                  </div>
-                  {(x.date || x.venue) && (
-                    <div style={{ opacity: 0.7, fontSize: 12 }}>
-                      {[x.date, x.venue].filter(Boolean).join(' — ')}
-                    </div>
-                  )}
-                </div>
-                <button className="btn" title="Move up" onClick={() => move(x.id, -1)} disabled={i === 0}>
-                  ↑
-                </button>
-                <button className="btn" title="Move down" onClick={() => move(x.id, +1)} disabled={i === items.length - 1}>
-                  ↓
-                </button>
-                <button className="btn" title="Toggle segue" onClick={() => toggleSegue(x.id)}>
-                  {x.segue ? '>' : '•'}
-                </button>
-                <button className="btn" title="Remove" onClick={() => removeItem(x.id)}>
-                  ✕
-                </button>
-              </div>
-            ))}
-          </div>
-
-          <div style={{ marginTop: 8, opacity: 0.8 }}>Total: {total} {total === 1 ? 'song' : 'songs'}</div>
-        </section>
-      </div>
-    </main>
+              </ol>
+            )}
+          </SectionBlock>
+        )
+      })}
+      <Actions>
+        <Link href='/explore'>Find recordings</Link>
+        <Button type='button' $secondary disabled={!ready || blocked || loadingQueue} onClick={importLegacyQueue}>Import legacy playlist</Button>
+        {process.env.NODE_ENV === 'development' && <Button type='button' $secondary disabled={!ready || blocked || loadingQueue} onClick={addTones}>Add synthetic test tones</Button>}
+      </Actions>
+    </Shell>
   )
 }

@@ -1,14 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import cornellCapture from './fixtures/archive/archive-cornell.compact.json'
+import cornellFormatted from './fixtures/archive/archive-cornell.formatted.json'
 import soundboardCapture from './fixtures/archive/archive-soundboard.compact.json'
 import { getArchiveItem } from '../lib/archive/item-service'
+import { normalizeArchiveRecording } from '../lib/archive/normalize'
+import { archiveTrackForDraft } from '../lib/builder/archive-track'
+import { emptyDraft, queueFromDraft, updateSynchronizedDraft } from '../lib/builder/draft'
+import { PlaybackEngine } from '../lib/player/engine'
+import type { PlaybackMediaPort } from '../lib/player/types'
 
 const cornellIdentifier = 'gd1977-05-08.137572.mtx-2aud.dusborne.flac16'
 const soundboardIdentifier = 'gd66-10-07.sbd.unknown.14102.sbeok.shnf'
 
 function stubFetch(result: Response | (() => Promise<Response>)) {
   const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () =>
-    typeof result === 'function' ? result() : result
+    typeof result === 'function' ? result() : result.clone()
   )
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
@@ -27,6 +33,150 @@ afterEach(() => {
 })
 
 describe('getArchiveItem', () => {
+  it('exposes opaque identities only when requested', async () => {
+    const payload = {
+      metadata: { title: 'Test recording' },
+      files: [
+        { name: 'public.mp3', source: 'original', title: 'Public', track: '1' },
+        { name: 'private-original.flac', source: 'original', title: 'Private source', track: '2', private: 'true' },
+        { name: 'public-derivative.mp3', source: 'derivative', original: 'private-original.flac', title: 'Private source', track: '2' }
+      ]
+    }
+    stubFetch(jsonResponse(payload))
+    const result = await getArchiveItem('identity-test', { includeTrackIds: true })
+    if (!result.ok) throw new Error('Expected recording')
+    const publicTrack = result.tracks.find(track => track.title === 'Public')
+    const privateTrack = result.tracks.find(track => track.title === 'Private source')
+    expect(publicTrack?.id).toMatch(/^archive-sha256:[a-f0-9]{64}$/)
+    if (!publicTrack?.id) throw new Error('Expected normalized track identity')
+    const queue = queueFromDraft({ ...emptyDraft(), items: [{
+      id: 'entry', section: 'Set One', title: 'Public', segue: false, legacy: false,
+      identity: { recordingId: result.recording.identifier, trackId: publicTrack.id, title: 'Public', date: null, venue: null, durationSeconds: null, sourceType: null }
+    }] })
+    expect(queue[0].trackId).toBe(publicTrack.id)
+    expect(queue[0]).not.toHaveProperty('url')
+    expect(privateTrack).toBeDefined()
+    expect(privateTrack?.id).toMatch(/^archive-sha256:[a-f0-9]{64}$/)
+    expect(JSON.stringify(privateTrack)).not.toContain('private-original.flac')
+    const defaultResult = await getArchiveItem('identity-test')
+    if (!defaultResult.ok) throw new Error('Expected recording')
+    expect(defaultResult.tracks.every(track => !('id' in track))).toBe(true)
+  })
+
+  it('adds every track from the full formatted Cornell capture through the show conversion', async () => {
+    stubFetch(jsonResponse(cornellFormatted))
+    const result = await getArchiveItem(cornellIdentifier, { includeTrackIds: true })
+    if (!result.ok) throw new Error('Expected Cornell recording')
+    expect(result.recording.source!.length).toBeGreaterThan(500)
+    const values = new Map<string, string>()
+    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
+    const locks = { request: async <T>(_name: string, callback: () => T | PromiseLike<T>): Promise<T> => callback() }
+    let draft = emptyDraft()
+    for (const [index, track] of result.tracks.entries()) {
+      const converted = archiveTrackForDraft(result.recording, track)
+      expect(converted.error).toBeNull()
+      if (!converted.identity) throw new Error('Expected addable track')
+      const identity = converted.identity
+      draft = await updateSynchronizedDraft(storage, locks, () => 'unused', current => ({
+        ...current, items: [...current.items, { id: `entry-${index}`, section: 'Set One', title: identity.title, segue: false, identity, legacy: false }]
+      }))
+    }
+    expect(draft.items).toHaveLength(22)
+    const queue = queueFromDraft(draft)
+    expect(queue).toHaveLength(22)
+    expect(queue.every(entry => entry.sourceType === null)).toBe(true)
+    expect(JSON.stringify(queue)).not.toMatch(/https?:\/\/|\.mp3|\.flac/i)
+  })
+
+  it('omits invalid optional fields and reports invalid titles before adding', () => {
+    const recording = { identifier: 'recording', itemUrl: null, date: 'https://example.test/date', venue: 'v'.repeat(501), source: 'https://example.test/source' }
+    const track = { id: 'opaque', title: 'Track', discNumber: null, trackNumber: 1, durationSeconds: 100000, order: 1 }
+    const converted = archiveTrackForDraft(recording, track)
+    expect(converted.identity).toMatchObject({ date: null, venue: null, sourceType: null, durationSeconds: null })
+    for (const title of [null, '', ' ', 'x'.repeat(501), 'https://example.test/title']) {
+      expect(archiveTrackForDraft(recording, { ...track, title })).toEqual({ identity: null, error: 'This track cannot be added because its title is missing or invalid.' })
+    }
+    expect(archiveTrackForDraft({ ...recording, identifier: 'https://example.test' }, track).error).toMatch(/recording identity/)
+  })
+
+  it('never exposes filenames for malformed privacy, missing references, or duplicate originals', async () => {
+    const payload = { metadata: { title: 'Test' }, files: [
+      { name: 'secret.flac', source: 'original', title: 'Secret', track: '1', private: 'yes' },
+      { name: 'public.mp3', source: 'derivative', original: 'secret.flac', title: 'Secret', track: '1' },
+      { name: 'missing.mp3', source: 'derivative', original: 'unknown-secret.flac', title: 'Missing', track: '2' },
+      { name: 'duplicate.flac', source: 'original', private: 'false', title: 'First', track: '3' },
+      { name: 'duplicate.flac', source: 'original', private: 'yes', title: 'Second', track: '4' },
+      { name: 'ambiguous.mp3', source: 'derivative', original: 'duplicate.flac', title: 'Ambiguous', track: '5' }
+    ] }
+    const normalized = normalizeArchiveRecording('identity-test', payload)
+    expect(normalized.tracks.find(track => track.title === 'Secret')?.originalFilePrivate).toBe(true)
+    stubFetch(jsonResponse(payload))
+    const result = await getArchiveItem('identity-test', { includeTrackIds: true })
+    if (!result.ok) throw new Error('Expected recording')
+    expect(result.tracks.length).toBeGreaterThan(0)
+    expect(result.tracks.every(track => !track.id || /^archive-sha256:[a-f0-9]{64}$/.test(track.id))).toBe(true)
+    expect(JSON.stringify(result.tracks)).not.toMatch(/secret\.flac|duplicate\.flac|unknown-secret|\.mp3/i)
+  })
+
+  it('provides stable opaque Cornell identities independent of metadata ordering', async () => {
+    stubFetch(jsonResponse(cornellCapture))
+    const first = await getArchiveItem(cornellIdentifier, { includeTrackIds: true })
+    stubFetch(jsonResponse({ ...cornellCapture, files: [...cornellCapture.files].reverse() }))
+    const second = await getArchiveItem(cornellIdentifier, { includeTrackIds: true })
+    if (!first.ok || !second.ok) throw new Error('Expected Cornell recording')
+    expect(first.tracks).toHaveLength(22)
+    expect(first.tracks.map(track => track.id)).toEqual(second.tracks.map(track => track.id))
+    expect(new Set(first.tracks.map(track => track.id)).size).toBe(22)
+    expect(first.tracks.every(track => !!track.id && track.id.length <= 500 && !/https?:\/\//i.test(track.id))).toBe(true)
+    expect(JSON.stringify(first.tracks)).not.toMatch(/gd77-05-08s1t01|\.flac|\.mp3/i)
+    const track = first.tracks[0]
+    if (!track.id || !track.title) throw new Error('Expected descriptive identity')
+    const queue = queueFromDraft({ ...emptyDraft(), items: [{
+      id: 'cornell-entry', section: 'Set One', title: track.title, segue: false, legacy: false,
+      identity: { recordingId: cornellIdentifier, trackId: track.id, title: track.title, date: null, venue: null, durationSeconds: track.durationSeconds, sourceType: null }
+    }] })
+    let sources = 0
+    const media: PlaybackMediaPort = {
+      setSource(source) { if (source) sources += 1 },
+      async play() {}, pause() {}, seek() {}, setVolume() {}, setMuted() {}
+    }
+    const engine = new PlaybackEngine({ media })
+    engine.replace(queue)
+    await engine.play()
+    expect(engine.getState().status).toBe('error')
+    expect(sources).toBe(0)
+  })
+
+  it('hashes ambiguous private lineage and oversized or URL-bearing normalized identities', async () => {
+    const payload = {
+      metadata: { title: 'Test' },
+      files: [
+        { name: 'secret.flac', source: 'original', title: 'First', track: '1', private: 'true' },
+        { name: 'secret.flac', source: 'original', title: 'Second', track: '2', private: 'true' },
+        { name: 'derivative.mp3', source: 'derivative', original: 'secret.flac', title: 'Ambiguous' },
+        { name: `${'a'.repeat(490)}.mp3`, source: 'original', title: 'Long' },
+        { name: 'url.mp3', title: 'https://example.test/hidden', track: '4' }
+      ]
+    }
+    stubFetch(jsonResponse(payload))
+    const result = await getArchiveItem('identity-test', { includeTrackIds: true })
+    if (!result.ok) throw new Error('Expected recording')
+    for (const track of result.tracks) expect(track.id).toMatch(/^archive-sha256:[a-f0-9]{64}$/)
+    expect(new Set(result.tracks.map(track => track.id)).size).toBe(result.tracks.length)
+    expect(JSON.stringify(result.tracks.map(track => track.id))).not.toMatch(/secret\.flac|https?:|\.mp3/i)
+  })
+
+  it('withholds duplicate normalized identities rather than conflating descriptions', async () => {
+    stubFetch(jsonResponse({ metadata: { title: 'Test' }, files: [
+      { name: 'same.mp3', source: 'original', title: 'Track', track: '1', creator: 'First' },
+      { name: 'same.mp3', source: 'original', title: 'Track', track: '1', creator: 'Second' }
+    ] }))
+    const result = await getArchiveItem('identity-test', { includeTrackIds: true })
+    if (!result.ok) throw new Error('Expected recording')
+    expect(result.tracks).toHaveLength(2)
+    expect(result.tracks.every(track => track.id === undefined)).toBe(true)
+  })
+
   it('projects Cornell as 22 ordered logical descriptions without source file details', async () => {
     const fetchMock = stubFetch(jsonResponse(cornellCapture))
     const result = await getArchiveItem(cornellIdentifier)
@@ -73,6 +223,8 @@ describe('getArchiveItem', () => {
     ['restricted', { access_status: 'restricted' }, 'restricted'],
     ['private', { access_status: 'private' }, 'restricted'],
     ['ambiguous', { access_status: 'ambiguous' }, 'ambiguous'],
+    ['malformed item restriction', { access_status: 'public', 'access-restricted-item': 'yes' }, 'ambiguous'],
+    ['malformed item restriction with restricted status', { access_status: 'restricted', 'access-restricted-item': 'yes' }, 'restricted'],
     ['unavailable', { access_status: 'unavailable' }, 'unavailable']
   ] as const)('redacts %s metadata and track descriptions', async (_label, access, availability) => {
     stubFetch(jsonResponse({
@@ -90,6 +242,15 @@ describe('getArchiveItem', () => {
       availability,
       tracks: []
     })
+  })
+
+  it('keeps explicitly unrestricted public descriptions unverified for playback', async () => {
+    stubFetch(jsonResponse({
+      metadata: { title: 'Public title', access_status: 'public', 'access-restricted-item': 'false' },
+      files: [{ name: 'track.mp3', title: 'Public track' }]
+    }))
+    const result = await getArchiveItem('public-item')
+    expect(result).toMatchObject({ ok: true, recording: { title: 'Public title' }, availability: 'unverified', tracks: [{ title: 'Public track' }] })
   })
 
   it('treats missing records as not found and rejects invalid identifiers before fetching', async () => {

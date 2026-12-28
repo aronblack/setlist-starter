@@ -51,6 +51,7 @@ describe('Archive show page', () => {
     expect(html).toContain('<ol')
     expect(html).toContain('Minglewood Blues')
     expect(html).toContain('Morning Dew')
+    expect(html).toContain('aria-label="Add Minglewood Blues to setlist"')
     expect((html.match(/<li/g) ?? []).length).toBe(22)
     expect(html).not.toContain('<dt>Date</dt>')
     expect(html).toContain('https://archive.org/details/gd1977-05-08.137572.mtx-2aud.dusborne.flac16')
@@ -78,6 +79,7 @@ describe('Archive show page', () => {
     expect(html).toContain('Old Renaissance Faire Grounds')
     expect(html).toContain('Veneta, Oregon')
     expect(html).toContain('1:00:05')
+    expect(html).toContain('aria-label="Add Dark Star to setlist"')
     expect(html).toContain('Access not verified')
     expect(html).toContain('Listening availability and recording rights have not been verified.')
   })
@@ -91,6 +93,28 @@ describe('Archive show page', () => {
     expect(html).toMatch(/<summary[^>]*>Recording info<\/summary>/)
     expect(html).not.toContain('Cream Puff War')
     expect(html).not.toContain('<ol')
+  })
+
+  it('withholds descriptions when item restriction evidence is malformed', async () => {
+    stubFetch({
+      metadata: { title: 'Sensitive title', venue: 'Sensitive venue', access_status: 'public', 'access-restricted-item': 'yes' },
+      files: [{ name: 'track.mp3', title: 'Sensitive track' }]
+    })
+    const html = await render('malformed-restriction')
+
+    expect(html).toContain('Recording details withheld')
+    expect(html).toContain('does not establish access status')
+    expect(html).not.toContain('Sensitive title')
+    expect(html).not.toContain('Sensitive venue')
+    expect(html).not.toContain('Sensitive track')
+    expect(html).not.toContain('<ol')
+  })
+
+  it('explains why a track with an invalid title cannot be added', async () => {
+    stubFetch({ metadata: { title: 'Test' }, files: [{ name: 'track.mp3', source: 'original', title: 'https://example.test/invalid', track: '1' }] })
+    const html = await render('invalid-title')
+    expect(html).toContain('This track cannot be added because its title is missing or invalid.')
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>/)
   })
 
   it('shows an honest empty-list state without an embedded player', async () => {
