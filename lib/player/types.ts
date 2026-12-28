@@ -27,8 +27,10 @@ export interface PlaybackQueueSnapshot {
   queue: PlaybackQueueEntry[]
   activeEntryId: string | null
   positionSeconds: number
+  durationSeconds?: number | null
   volume: number
   muted: boolean
+  completed?: boolean
 }
 
 export interface PlaybackSource {

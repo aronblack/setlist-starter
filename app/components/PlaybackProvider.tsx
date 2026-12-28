@@ -1,12 +1,13 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react'
-import { PlaybackController } from '@/lib/player/controller'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createPlaybackSelection, PlaybackController } from '@/lib/player/controller'
 import { PlaybackEngine } from '@/lib/player/engine'
 import { HtmlAudioAdapter } from '@/lib/player/html-audio-adapter'
 import type { PlaybackStorage } from '@/lib/player/engine'
-import type { PlaybackSourcePolicy, PlaybackSourceResolver } from '@/lib/player/types'
+import type { PlaybackSourcePolicy, PlaybackSourceResolver, PlaybackState } from '@/lib/player/types'
 import DevPlaybackHarness from './DevPlaybackHarness'
+import PersistentPlayer from './PersistentPlayer'
 
 const PlaybackControllerContext = createContext<PlaybackController | null>(null)
 
@@ -60,11 +61,7 @@ export default function PlaybackProvider({ children }: { children: React.ReactNo
           const state = engine.getState()
           console.debug('[playback] event handling completed', {
             type: event.type,
-            entryId: session.entryId,
-            sessionId: session.sessionId,
-            activeEntryId: state.activeEntryId,
-            status: state.status,
-            error: state.error
+            status: state.status
           })
         }
       })
@@ -80,16 +77,22 @@ export default function PlaybackProvider({ children }: { children: React.ReactNo
     }
 
     void initialize().catch(() => {
-      disposeDevelopmentSources?.()
+      try { engine?.dispose() } catch {}
+      try { adapter?.dispose() } catch {}
+      if (engine) controller.detach(engine)
+      try { disposeDevelopmentSources?.() } catch {}
       disposeDevelopmentSources = null
+      engine = null
+      adapter = null
+      if (active) controller.setRuntimeStatus('error')
     })
 
     return () => {
       active = false
-      engine?.dispose()
-      adapter?.dispose()
+      try { engine?.dispose() } catch {}
+      try { adapter?.dispose() } catch {}
       if (engine) controller.detach(engine)
-      disposeDevelopmentSources?.()
+      try { disposeDevelopmentSources?.() } catch {}
     }
   }, [controller])
 
@@ -97,6 +100,7 @@ export default function PlaybackProvider({ children }: { children: React.ReactNo
     <PlaybackControllerContext.Provider value={controller}>
       {children}
       {process.env.NODE_ENV === 'development' && <DevPlaybackHarness />}
+      <PersistentPlayer />
     </PlaybackControllerContext.Provider>
   )
 }
@@ -110,4 +114,21 @@ export function usePlaybackController(): PlaybackController {
 export function usePlaybackState() {
   const controller = usePlaybackController()
   return useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot)
+}
+
+export function usePlaybackSelector<T>(selector: (state: PlaybackState) => T, isEqual: (left: T, right: T) => boolean = Object.is): T {
+  const controller = usePlaybackController()
+  const committed = useRef<{ value: T } | null>(null)
+  const [getSnapshot, getServerSnapshot] = useMemo(() => {
+    const select = createPlaybackSelection(selector, isEqual, () => committed.current)
+    return [() => select(controller.getSnapshot()), () => select(controller.getServerSnapshot())] as const
+  }, [controller, selector, isEqual])
+  const value = useSyncExternalStore(controller.subscribe, getSnapshot, getServerSnapshot)
+  useEffect(() => { committed.current = { value } }, [value])
+  return value
+}
+
+export function usePlaybackRuntimeStatus() {
+  const controller = usePlaybackController()
+  return useSyncExternalStore(controller.subscribeRuntime, controller.getRuntimeStatus, controller.getServerRuntimeStatus)
 }

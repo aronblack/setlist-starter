@@ -29,10 +29,10 @@ function safeQueueEntry(value: PlaybackQueueEntry): PlaybackQueueEntry {
     recordingId: value.recordingId,
     trackId: value.trackId,
     title: value.title,
-    date: value.date,
-    venue: value.venue,
+    date: value.date?.trim() ? value.date : null,
+    venue: value.venue?.trim() ? value.venue : null,
     durationSeconds: value.durationSeconds,
-    sourceType: value.sourceType
+    sourceType: value.sourceType?.trim() ? value.sourceType : null
   }
 }
 

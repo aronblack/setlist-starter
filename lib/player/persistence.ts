@@ -61,16 +61,23 @@ export function parsePlaybackSnapshot(value: unknown): PlaybackQueueSnapshot | n
   if (typeof value.positionSeconds !== 'number' || !Number.isFinite(value.positionSeconds) || value.positionSeconds < 0) return null
   if (typeof value.volume !== 'number' || !Number.isFinite(value.volume)) return null
   if (typeof value.muted !== 'boolean') return null
+  if ('completed' in value && typeof value.completed !== 'boolean') return null
+  if (value.completed === true && value.activeEntryId === null) return null
+  const hasDuration = 'durationSeconds' in value
+  const durationSeconds = readDuration(value.durationSeconds)
+  if (hasDuration && (value.activeEntryId === null || (value.durationSeconds !== null && durationSeconds === null))) return null
 
   const active = entries.find(entry => entry.entryId === value.activeEntryId)
-  const maximumPosition = active?.durationSeconds ?? Number.MAX_SAFE_INTEGER
+  const maximumPosition = (hasDuration ? durationSeconds : active?.durationSeconds) ?? Number.MAX_SAFE_INTEGER
   return {
     version: 1,
     queue: entries,
     activeEntryId: value.activeEntryId,
     positionSeconds: Math.min(value.positionSeconds, maximumPosition),
+    ...(hasDuration ? { durationSeconds } : {}),
     volume: Math.max(0, Math.min(1, value.volume)),
-    muted: value.muted
+    muted: value.muted,
+    ...(value.completed === true ? { completed: true } : {})
   }
 }
 
@@ -80,8 +87,12 @@ export function serializePlaybackSnapshot(state: PlaybackState): string {
     queue: state.queue,
     activeEntryId: state.activeEntryId,
     positionSeconds: state.positionSeconds,
+    ...(state.activeEntryId && (state.durationSeconds === null || readDuration(state.durationSeconds) !== null)
+      ? { durationSeconds: state.durationSeconds }
+      : {}),
     volume: state.volume,
-    muted: state.muted
+    muted: state.muted,
+    ...(state.status === 'ended' && state.activeEntryId ? { completed: true } : {})
   }
   const validatedSnapshot = parsePlaybackSnapshot(snapshot)
   if (!validatedSnapshot) throw new Error('Invalid playback snapshot')
@@ -94,9 +105,11 @@ export function restorePlaybackSnapshot(value: unknown): PlaybackState | null {
   return {
     queue: snapshot.queue,
     activeEntryId: snapshot.activeEntryId,
-    status: snapshot.activeEntryId ? 'paused' : 'idle',
+    status: snapshot.completed ? 'ended' : snapshot.activeEntryId ? 'paused' : 'idle',
     positionSeconds: snapshot.positionSeconds,
-    durationSeconds: snapshot.queue.find(entry => entry.entryId === snapshot.activeEntryId)?.durationSeconds ?? null,
+    durationSeconds: 'durationSeconds' in snapshot
+      ? snapshot.durationSeconds ?? null
+      : snapshot.queue.find(entry => entry.entryId === snapshot.activeEntryId)?.durationSeconds ?? null,
     volume: snapshot.volume,
     muted: snapshot.muted,
     error: null

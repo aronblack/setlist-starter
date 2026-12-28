@@ -35,6 +35,7 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
   private session: PlaybackMediaSession | null = null
   private listeners: ListenerBinding[] = []
   private disposed = false
+  private pendingSeek: { generation: number, position: number } | null = null
 
   constructor(
     audio: HTMLAudioElement,
@@ -50,13 +51,12 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
     if (this.disposed) return
 
     diagnose('source transition', {
-      source: source?.url ?? null,
-      entryId: session?.entryId ?? null,
-      sessionId: session?.sessionId ?? null
+      hasSource: Boolean(source)
     })
 
     this.detachListeners()
     this.sourceGeneration += 1
+    this.pendingSeek = null
     this.session = source ? session ?? null : null
     this.sourceUrl = source?.url ?? null
 
@@ -87,8 +87,17 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
   }
 
   seek(positionSeconds: number): void {
-    if (!this.disposed && Number.isFinite(positionSeconds) && positionSeconds >= 0) {
-      this.audio.currentTime = positionSeconds
+    if (!this.disposed && this.sourceUrl && Number.isFinite(positionSeconds) && positionSeconds >= 0) {
+      if (this.audio.readyState < 1) {
+        this.pendingSeek = { generation: this.sourceGeneration, position: positionSeconds }
+      } else {
+        this.pendingSeek = null
+        try {
+          this.audio.currentTime = positionSeconds
+        } catch {
+          if (this.session) this.dispatch({ type: 'error', message: 'Audio playback failed' }, this.session)
+        }
+      }
     }
   }
 
@@ -109,6 +118,7 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
     this.session = null
     this.sourceUrl = null
     this.sourceGeneration += 1
+    this.pendingSeek = null
     this.audio.pause()
     this.audio.removeAttribute('src')
     this.audio.load()
@@ -123,25 +133,38 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
     const listenersBoundAt = performance.now()
     this.listeners = MEDIA_EVENTS.map(name => {
       const listener: EventListener = event => {
-        if (event.timeStamp <= listenersBoundAt) {
+        if (event.timeStamp < listenersBoundAt) {
           diagnose('native event ignored: timestamp predates binding', { name, eventTimeStamp: event.timeStamp })
           return
         }
         if (!this.isCurrent(sourceUrl, sourceGeneration, session)) {
-          diagnose('native event ignored: stale binding', { name, entryId: session.entryId, sessionId: session.sessionId })
+          diagnose('native event ignored: stale binding', { name })
           return
         }
 
         const currentSource = this.audio.currentSrc
         if (currentSource && this.normalizeUrl(currentSource) !== sourceUrl) {
-          diagnose('native event ignored: source mismatch', { name, expectedSource: sourceUrl, currentSource })
+          diagnose('native event ignored: source mismatch', { name })
           return
+        }
+
+        if (this.pendingSeek?.generation === sourceGeneration) {
+          if (this.audio.readyState >= 1) {
+            const position = this.pendingSeek.position
+            this.pendingSeek = null
+            try {
+              this.audio.currentTime = position
+            } catch {
+              this.dispatch({ type: 'error', message: 'Audio playback failed' }, session)
+              return
+            }
+          } else if (name === 'timeupdate' || name === 'durationchange' || name === 'loadedmetadata') {
+            return
+          }
         }
 
         if (name === 'pause') {
           diagnose('native pause observed', {
-            entryId: session.entryId,
-            sessionId: session.sessionId,
             ended: this.audio.ended,
             paused: this.audio.paused,
             currentTime: this.audio.currentTime,
@@ -151,9 +174,8 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
 
         const translatedEvent = this.translateEvent(name)
         if (!translatedEvent) {
-          diagnose('native pause ignored at natural end', {
-            entryId: session.entryId,
-            sessionId: session.sessionId,
+          diagnose('native event ignored: inconsistent media state', {
+            name,
             ended: this.audio.ended,
             currentTime: this.audio.currentTime,
             duration: this.audio.duration
@@ -161,7 +183,7 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
           return
         }
 
-        diagnose('native event forwarded', { name, entryId: session.entryId, sessionId: session.sessionId })
+        diagnose('native event forwarded', { name })
         this.dispatch(translatedEvent, session)
       }
       this.audio.addEventListener(name, listener)
@@ -174,7 +196,7 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
     if (name === 'waiting' || name === 'stalled') return { type: 'waiting' }
     if (name === 'playing') return { type: 'playing' }
     if (name === 'pause') return this.audio.ended ? null : { type: 'paused' }
-    if (name === 'ended') return { type: 'ended' }
+    if (name === 'ended') return this.audio.ended ? { type: 'ended' } : null
     if (name === 'error') return { type: 'error', message: 'Audio playback failed' }
     return {
       type: 'time',
@@ -185,9 +207,9 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
 
   private dispatch(event: PlaybackEvent, session: PlaybackMediaSession): void {
     try {
-      void Promise.resolve(this.onEvent(event, session)).catch(error => this.onHandlerError(error))
-    } catch (error) {
-      this.onHandlerError(error)
+      void Promise.resolve(this.onEvent(event, session)).catch(() => this.onHandlerError(new Error('Playback event handling failed')))
+    } catch {
+      this.onHandlerError(new Error('Playback event handling failed'))
     }
   }
 

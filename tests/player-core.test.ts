@@ -147,6 +147,17 @@ describe('identity playback queue', () => {
 })
 
 describe('playback persistence', () => {
+  it('round-trips accepted blank optional metadata as null', () => {
+    const storage = memoryStorage()
+    const engine = new PlaybackEngine({ media: new FakeMedia(), storage })
+    engine.add([{ ...entry('entry-1'), date: '', venue: '  ', sourceType: '\t' }])
+
+    expect(engine.getState().queue[0]).toMatchObject({ date: null, venue: null, sourceType: null })
+    const saved = storage.value(PLAYER_STORAGE_KEY)
+    expect(saved).not.toBeNull()
+    expect(restorePlaybackSnapshot(JSON.parse(saved!))?.queue[0]).toMatchObject({ date: null, venue: null, sourceType: null })
+  })
+
   it('serializes queue identity and preferences but restores paused', () => {
     const state: PlaybackState = {
       queue: [entry('entry-1')],
@@ -188,6 +199,182 @@ describe('playback persistence', () => {
     expect(parsePlaybackSnapshot({ ...valid, queue: [{ ...entry('entry-1'), url: 'https://archive.org/audio' }] })).toBeNull()
     expect(parsePlaybackSnapshot({ ...valid, activeEntryId: 'missing' })).toBeNull()
     expect(parsePlaybackSnapshot({ ...valid, positionSeconds: -1 })).toBeNull()
+    expect(parsePlaybackSnapshot({ ...valid, completed: 'true' })).toBeNull()
+    expect(parsePlaybackSnapshot({ ...valid, activeEntryId: null, completed: true })).toBeNull()
+    expect(restorePlaybackSnapshot(valid)?.status).toBe('paused')
+    expect(restorePlaybackSnapshot({ ...valid, completed: false })?.status).toBe('paused')
+  })
+
+  it('round-trips legacy snapshots without a runtime duration using entry duration', () => {
+    const saved = {
+      version: 1,
+      queue: [entry('entry-1')],
+      activeEntryId: 'entry-1',
+      positionSeconds: 100,
+      volume: 1,
+      muted: false
+    }
+    expect(parsePlaybackSnapshot(saved)).toEqual(saved)
+    const restored = restorePlaybackSnapshot(saved)!
+    expect(restored).toMatchObject({ status: 'paused', positionSeconds: 100, durationSeconds: 120 })
+    expect(restorePlaybackSnapshot(JSON.parse(serializePlaybackSnapshot(restored)))).toEqual(restored)
+  })
+
+  it('rejects invalid snapshot durations and accepts an explicitly unknown duration', () => {
+    const saved = {
+      version: 1,
+      queue: [entry('entry-1')],
+      activeEntryId: 'entry-1',
+      positionSeconds: 150,
+      volume: 1,
+      muted: false
+    }
+    for (const durationSeconds of [-1, 86401, Infinity, NaN, '120', undefined, {}, true]) {
+      expect(parsePlaybackSnapshot({ ...saved, durationSeconds })).toBeNull()
+    }
+    expect(parsePlaybackSnapshot({ ...saved, activeEntryId: null, durationSeconds: 120 })).toBeNull()
+    expect(restorePlaybackSnapshot({ ...saved, durationSeconds: null })).toMatchObject({
+      status: 'paused', positionSeconds: 150, durationSeconds: null
+    })
+    expect(restorePlaybackSnapshot({ ...saved, durationSeconds: 180 })).toMatchObject({
+      status: 'paused', positionSeconds: 150, durationSeconds: 180
+    })
+    expect(restorePlaybackSnapshot({ ...saved, positionSeconds: 200, durationSeconds: 180 })?.positionSeconds).toBe(180)
+  })
+
+  it('round-trips an unknown runtime duration without clamping to entry metadata', () => {
+    const state: PlaybackState = {
+      queue: [entry('entry-1', 'track-1', 30)],
+      activeEntryId: 'entry-1',
+      status: 'paused',
+      positionSeconds: 150,
+      durationSeconds: null,
+      volume: 1,
+      muted: false,
+      error: null
+    }
+    const saved = JSON.parse(serializePlaybackSnapshot(state))
+    expect(saved).toHaveProperty('durationSeconds', null)
+    expect(restorePlaybackSnapshot(saved)).toEqual(state)
+  })
+
+  it.each([null, 30])('restores completion with runtime duration when entry duration is %s', async entryDuration => {
+    const storage = memoryStorage()
+    const options = {
+      storage,
+      sourcePolicy: allowTestMockSources,
+      resolver: { resolve: async (item: PlaybackQueueEntry) => ({ url: `mock://${item.entryId}` }) }
+    }
+    const engine = new PlaybackEngine({ ...options, media: new FakeMedia() })
+    engine.add([entry('entry-1', 'track-1', entryDuration)])
+    await engine.play()
+    await engine.handleMediaEvent({ type: 'time', positionSeconds: 180, durationSeconds: 180 }, 'entry-1', engine.getMediaSessionId()!)
+    await engine.handleMediaEvent({ type: 'ended' }, 'entry-1', engine.getMediaSessionId()!)
+    expect(JSON.parse(storage.value(PLAYER_STORAGE_KEY)!)).toMatchObject({ completed: true, positionSeconds: 180, durationSeconds: 180 })
+
+    const media = new FakeMedia()
+    const restored = new PlaybackEngine({ ...options, media })
+    expect(restored.restore()).toMatchObject({ status: 'ended', positionSeconds: 180, durationSeconds: 180 })
+    expect(media.paused).toBe(true)
+    expect(media.source).toBeNull()
+    expect(media.playCalls).toBe(0)
+    restored.seek(150)
+    expect(restored.getState()).toMatchObject({ status: 'paused', positionSeconds: 150, durationSeconds: 180 })
+    await restored.play()
+    expect(media.position).toBe(150)
+    expect(restored.getState().status).toBe('playing')
+  })
+
+  it('preserves media duration and position on a paused active track with mismatched entry duration', async () => {
+    const storage = memoryStorage()
+    const options = {
+      storage,
+      sourcePolicy: allowTestMockSources,
+      resolver: { resolve: async (item: PlaybackQueueEntry) => ({ url: `mock://${item.entryId}` }) }
+    }
+    const engine = new PlaybackEngine({ ...options, media: new FakeMedia() })
+    engine.add([entry('entry-1', 'track-1', 30)])
+    await engine.play()
+    await engine.handleMediaEvent({ type: 'time', positionSeconds: 150, durationSeconds: 180 }, 'entry-1', engine.getMediaSessionId()!)
+    engine.pause()
+
+    const media = new FakeMedia()
+    const restored = new PlaybackEngine({ ...options, media })
+    expect(restored.restore()).toMatchObject({ status: 'paused', positionSeconds: 150, durationSeconds: 180 })
+    expect(media.playCalls).toBe(0)
+    restored.seek(170)
+    expect(restored.getState().positionSeconds).toBe(170)
+    await restored.play()
+    expect(media.position).toBe(170)
+  })
+
+  it('restores a completed queue without autoplay and replays its first entry', async () => {
+    const storage = memoryStorage()
+    const options = {
+      storage,
+      sourcePolicy: allowTestMockSources,
+      resolver: { resolve: async (item: PlaybackQueueEntry) => ({ url: `mock://${item.entryId}` }) }
+    }
+    const engine = new PlaybackEngine({ ...options, media: new FakeMedia() })
+    engine.add([entry('entry-1'), entry('entry-2')])
+    await engine.play()
+    await engine.handleMediaEvent({ type: 'ended' }, 'entry-1', engine.getMediaSessionId()!)
+    await engine.handleMediaEvent({ type: 'ended' }, 'entry-2', engine.getMediaSessionId()!)
+    expect(JSON.parse(storage.value(PLAYER_STORAGE_KEY)!)).toMatchObject({ version: 1, completed: true })
+
+    const media = new FakeMedia()
+    const restored = new PlaybackEngine({ ...options, media })
+    expect(restored.restore()).toMatchObject({ activeEntryId: 'entry-2', status: 'ended' })
+    expect(media.paused).toBe(true)
+    expect(media.source).toBeNull()
+    expect(media.playCalls).toBe(0)
+    await restored.play()
+    expect(restored.getState()).toMatchObject({ activeEntryId: 'entry-1', status: 'playing', positionSeconds: 0 })
+  })
+
+  it('restores a separately paused-at-end entry without treating it as completed', async () => {
+    const storage = memoryStorage()
+    const options = {
+      storage,
+      sourcePolicy: allowTestMockSources,
+      resolver: { resolve: async (item: PlaybackQueueEntry) => ({ url: `mock://${item.entryId}` }) }
+    }
+    const engine = new PlaybackEngine({ ...options, media: new FakeMedia() })
+    engine.add([entry('entry-1'), entry('entry-2')])
+    engine.select('entry-2')
+    engine.seek(120)
+    expect(JSON.parse(storage.value(PLAYER_STORAGE_KEY)!)).not.toHaveProperty('completed')
+
+    const media = new FakeMedia()
+    const restored = new PlaybackEngine({ ...options, media })
+    expect(restored.restore()).toMatchObject({ activeEntryId: 'entry-2', status: 'paused', positionSeconds: 120 })
+    expect(media.playCalls).toBe(0)
+    await restored.play()
+    expect(restored.getState()).toMatchObject({ activeEntryId: 'entry-2', status: 'playing', positionSeconds: 120 })
+    expect(media.position).toBe(120)
+  })
+
+  it('still denies playback by default after restoring a completed queue', async () => {
+    const saved = {
+      version: 1,
+      queue: [entry('entry-1', 'track-1', null)],
+      activeEntryId: 'entry-1',
+      positionSeconds: 180,
+      durationSeconds: 180,
+      volume: 1,
+      muted: false,
+      completed: true
+    }
+    const media = new FakeMedia()
+    const engine = new PlaybackEngine({ media, storage: memoryStorage({ [PLAYER_STORAGE_KEY]: JSON.stringify(saved) }) })
+    expect(engine.restore().status).toBe('ended')
+    expect(media.playCalls).toBe(0)
+    engine.seek(150)
+    expect(engine.getState()).toMatchObject({ status: 'paused', positionSeconds: 150, durationSeconds: 180 })
+    await engine.play()
+    expect(engine.getState().status).toBe('error')
+    expect(media.source).toBeNull()
+    expect(media.playCalls).toBe(0)
   })
 
   it('does not serialize unknown nested URL properties', () => {
@@ -275,7 +462,7 @@ describe('playback engine', () => {
     await engine.play()
 
     expect(engine.getState().status).toBe('error')
-    expect(engine.getState().error).toBe('Playback source is not authorized')
+    expect(engine.getState().error).toBe('Playback is unavailable')
     expect(media.source).toBeNull()
     expect(media.paused).toBe(true)
     expect(media.playCalls).toBe(0)
@@ -426,6 +613,15 @@ describe('playback engine', () => {
     expect(engine.getState()).toMatchObject({ queue: [], activeEntryId: null, status: 'idle' })
   })
 
+  it('uses the replacement duration when removing the active entry', () => {
+    const engine = new PlaybackEngine({ media: new FakeMedia() })
+    engine.replace([entry('first', 'track-1', 42), entry('second', 'track-2', 75)])
+    engine.remove('first')
+    expect(engine.getState()).toMatchObject({ activeEntryId: 'second', durationSeconds: 75, positionSeconds: 0, status: 'paused' })
+    engine.remove('second')
+    expect(engine.getState()).toMatchObject({ activeEntryId: null, durationSeconds: null, status: 'idle' })
+  })
+
   it('plays and pauses an already resolved source without resolving it again', async () => {
     const media = new FakeMedia()
     let resolveCount = 0
@@ -465,6 +661,66 @@ describe('playback engine', () => {
     await engine.handleMediaEvent({ type: 'ended' }, 'entry-2', secondSession!)
     expect(engine.getState().status).toBe('ended')
     expect(media.paused).toBe(true)
+    await engine.play()
+    expect(engine.getState()).toMatchObject({ activeEntryId: 'entry-1', status: 'playing', positionSeconds: 0 })
+  })
+
+  it('resumes the active entry at a requested position after queue completion', async () => {
+    const media = new FakeMedia()
+    const engine = new PlaybackEngine({
+      media,
+      sourcePolicy: allowTestMockSources,
+      resolver: { resolve: async entryValue => ({ url: `mock://${entryValue.entryId}` }) }
+    })
+    engine.add([entry('entry-1'), entry('entry-2', 'track-2')])
+    await engine.play()
+    await engine.handleMediaEvent({ type: 'ended' }, 'entry-1', engine.getMediaSessionId()!)
+    await engine.handleMediaEvent({ type: 'ended' }, 'entry-2', engine.getMediaSessionId()!)
+
+    engine.seek(35)
+    expect(engine.getState()).toMatchObject({ activeEntryId: 'entry-2', status: 'paused', positionSeconds: 35 })
+    await engine.play()
+    expect(engine.getState()).toMatchObject({ activeEntryId: 'entry-2', status: 'playing', positionSeconds: 35 })
+    expect(media.position).toBe(35)
+  })
+
+  it('restarts the active track from zero and cancels an older resolution', async () => {
+    const media = new FakeMedia()
+    const resolution = deferred<PlaybackSource>()
+    let count = 0
+    const engine = new PlaybackEngine({
+      media,
+      sourcePolicy: allowTestMockSources,
+      resolver: { resolve: () => ++count === 1 ? resolution.promise : Promise.resolve({ url: 'mock://authorized.test/new' }) }
+    })
+    engine.add([entry('entry-1')])
+    engine.seek(30)
+    const stale = engine.play()
+    await engine.restart()
+    expect(engine.getState()).toMatchObject({ activeEntryId: 'entry-1', status: 'playing', positionSeconds: 0 })
+    expect(media.position).toBe(0)
+    resolution.resolve({ url: 'mock://authorized.test/old' })
+    await stale
+    expect(media.source).toEqual({ url: 'mock://authorized.test/new' })
+  })
+
+  it('does not accept an event with a null session after playback failed', async () => {
+    const engine = new PlaybackEngine({ media: new FakeMedia() })
+    engine.add([entry('entry-1')])
+    await engine.play()
+    await engine.handleMediaEvent({ type: 'playing' }, 'entry-1', null as unknown as number)
+    expect(engine.getState()).toMatchObject({ status: 'error', error: 'Playback is unavailable' })
+  })
+
+  it('does not expose URL-bearing resolver failures in playback state', async () => {
+    const engine = new PlaybackEngine({
+      media: new FakeMedia(),
+      resolver: { resolve: async () => { throw new Error('Failure at https://private.test/audio?token=secret') } }
+    })
+    engine.add([entry('entry-1')])
+    await engine.play()
+    expect(engine.getState()).toMatchObject({ status: 'error', error: 'Playback is unavailable' })
+    expect(JSON.stringify(engine.getState())).not.toContain('private.test')
   })
 
   it('supports previous and next navigation with explicit play actions', async () => {
@@ -604,7 +860,7 @@ describe('playback engine', () => {
     await engine.play()
 
     await expect(engine.handleMediaEvent({ type: 'ended' }, 'entry-1', engine.getMediaSessionId()!)).resolves.toBeUndefined()
-    expect(engine.getState()).toMatchObject({ activeEntryId: 'entry-2', status: 'error', error: 'next source unavailable' })
+    expect(engine.getState()).toMatchObject({ activeEntryId: 'entry-2', status: 'error', error: 'Playback is unavailable' })
   })
 
   it('ignores a delayed stale media.play rejection after selecting another track', async () => {
@@ -681,10 +937,10 @@ describe('playback engine', () => {
     const engine = new PlaybackEngine({ media, sourcePolicy: allowTestMockSources, resolver: { resolve: async () => ({ url: 'mock://authorized' }) } })
     engine.add([entry('entry-1'), entry('entry-2', 'track-2')])
     await engine.play()
-    expect(engine.getState()).toMatchObject({ status: 'error', error: 'autoplay blocked' })
+    expect(engine.getState()).toMatchObject({ status: 'error', error: 'Playback is unavailable' })
     const sessionId = engine.getMediaSessionId()
     engine.handleMediaEvent({ type: 'error', message: 'media failed' }, 'entry-1', sessionId!)
-    expect(engine.getState()).toMatchObject({ status: 'error', error: 'media failed' })
+    expect(engine.getState()).toMatchObject({ status: 'error', error: 'Playback is unavailable' })
     engine.remove('entry-1')
     expect(engine.getState()).toMatchObject({ activeEntryId: 'entry-2', status: 'paused' })
     expect(media.source).toBeNull()

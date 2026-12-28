@@ -122,7 +122,7 @@ export class PlaybackEngine {
       this.clearResolvedSource()
       this.media.pause()
       this.media.setSource(null)
-      this.commit({ ...this.state, queue, activeEntryId, status: activeEntryId ? 'paused' : 'idle', positionSeconds: 0, durationSeconds: null, error: null })
+      this.commit({ ...this.state, queue, activeEntryId, status: activeEntryId ? 'paused' : 'idle', positionSeconds: 0, durationSeconds: queue.find(entry => entry.entryId === activeEntryId)?.durationSeconds ?? null, error: null })
     } else {
       this.commit({ ...this.state, queue, activeEntryId })
     }
@@ -161,6 +161,9 @@ export class PlaybackEngine {
   }
 
   async play(): Promise<void> {
+    if (this.state.status === 'ended' && this.state.queue[0]) {
+      this.select(this.state.queue[0].entryId)
+    }
     const entry = this.state.queue.find(item => item.entryId === this.state.activeEntryId)
     if (!entry || this.disposed) return
 
@@ -188,6 +191,7 @@ export class PlaybackEngine {
       this.resolvedSource = source
       this.resolvedEntryId = entry.entryId
       this.media.seek(this.state.positionSeconds)
+      if (!this.isCurrent(generation, controller, entry.entryId)) return
       this.media.setVolume(this.state.volume)
       this.media.setMuted(this.state.muted)
       await this.media.play()
@@ -196,14 +200,20 @@ export class PlaybackEngine {
         return
       }
       this.commit({ ...this.state, status: 'playing', error: null })
-    } catch (error) {
+    } catch {
       if (!this.isCurrent(generation, controller, entry.entryId)) return
       this.activeMediaSessionId = null
       this.media.setSession?.(null)
       try { this.media.pause() } catch {}
-      const message = error instanceof Error ? error.message : 'Playback is unavailable'
-      this.commit({ ...this.state, status: 'error', error: message })
+      this.commit({ ...this.state, status: 'error', error: 'Playback is unavailable' })
     }
+  }
+
+  async restart(): Promise<void> {
+    const entryId = this.state.activeEntryId
+    if (!entryId || this.disposed) return
+    this.select(entryId)
+    await this.play()
   }
 
   pause(): void {
@@ -243,7 +253,7 @@ export class PlaybackEngine {
     const limit = this.state.durationSeconds ?? Number.MAX_SAFE_INTEGER
     const position = Math.max(0, Math.min(limit, positionSeconds))
     this.media.seek(position)
-    this.commit({ ...this.state, positionSeconds: position })
+    this.commit({ ...this.state, status: this.state.status === 'ended' ? 'paused' : this.state.status, positionSeconds: position })
   }
 
   setVolume(volume: number): void {
@@ -263,17 +273,16 @@ export class PlaybackEngine {
    * `void engine.handleMediaEvent(event, entryId, sessionId).catch(reportPlaybackError)`.
    */
   async handleMediaEvent(event: PlaybackEvent, entryId: string, sessionId: number): Promise<void> {
-    if (entryId !== this.state.activeEntryId || sessionId !== this.activeMediaSessionId || this.disposed) return
+    if (this.activeMediaSessionId === null || entryId !== this.state.activeEntryId || sessionId !== this.activeMediaSessionId || this.disposed) return
     if (event.type === 'ended') {
       try {
         await this.next()
-      } catch (error) {
+      } catch {
         if (entryId !== this.state.activeEntryId || sessionId !== this.activeMediaSessionId || this.disposed) return
         this.invalidateResolution()
         this.activeMediaSessionId = null
         try { this.media.pause() } catch {}
-        const message = error instanceof Error ? error.message : 'Playback advancement failed'
-        this.commit({ ...this.state, status: 'error', error: message })
+        this.commit({ ...this.state, status: 'error', error: 'Playback is unavailable' })
       }
       return
     } else if (event.type === 'loading') {
@@ -292,7 +301,7 @@ export class PlaybackEngine {
       this.activeMediaSessionId = null
       this.media.setSession?.(null)
       try { this.media.pause() } catch {}
-      this.commit({ ...this.state, status: 'error', error: event.message })
+      this.commit({ ...this.state, status: 'error', error: 'Playback is unavailable' })
     } else {
       if (!Number.isFinite(event.positionSeconds) || event.positionSeconds < 0) return
       const durationSeconds = event.durationSeconds !== null && Number.isFinite(event.durationSeconds) && event.durationSeconds >= 0
