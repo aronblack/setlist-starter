@@ -7,6 +7,10 @@ const FREQUENCIES = new Map([
   ['dev-tone-g', 392]
 ])
 
+export function isDevToneEntry(entry: PlaybackQueueEntry | undefined): boolean {
+  return entry?.recordingId === RECORDING_ID && FREQUENCIES.has(entry.trackId)
+}
+
 function writeText(view: DataView, offset: number, value: string): void {
   for (let index = 0; index < value.length; index += 1) {
     view.setUint8(offset + index, value.charCodeAt(index))

@@ -87,6 +87,57 @@ function entries(count: number): PlaybackQueueEntry[] {
 }
 
 describe('identity playback queue', () => {
+  it.each(['resolve', 'reject'])('settles cancelled resolution and ignores late %s', async outcome => {
+    const pending = deferred<PlaybackSource>()
+    const media = new FakeMedia()
+    const engine = new PlaybackEngine({ media, sourcePolicy: allowTestMockSources, resolver: {
+      resolve: item => item.entryId === 'first' ? pending.promise : Promise.resolve({ url: 'mock://second' })
+    } })
+    engine.replace([entry('first'), entry('second')])
+    const first = engine.play()
+    await Promise.resolve()
+    engine.select('second')
+    await first
+    await engine.play()
+    if (outcome === 'resolve') pending.resolve({ url: 'mock://first' })
+    else pending.reject(new Error('late resolver failure'))
+    await Promise.resolve()
+    expect(engine.getState()).toMatchObject({ activeEntryId: 'second', status: 'playing', error: null })
+    expect(media.source).toEqual({ url: 'mock://second' })
+    expect(media.playCalls).toBe(1)
+  })
+
+  it.each(['pause', 'clear', 'dispose'] as const)('settles an ignored abort after %s before the resolver finishes', async operation => {
+    const pending = deferred<PlaybackSource>()
+    const media = new FakeMedia()
+    const engine = new PlaybackEngine({ media, sourcePolicy: allowTestMockSources, resolver: { resolve: () => pending.promise } })
+    engine.replace([entry('first')])
+    const play = engine.play()
+    if (operation === 'pause') engine.pause()
+    else if (operation === 'clear') engine.clear()
+    else engine.dispose()
+    await play
+    pending.reject(new Error('late resolver failure'))
+    await Promise.resolve()
+    expect(media.source).toBeNull()
+    expect(media.playCalls).toBe(0)
+    if (operation === 'pause') expect(engine.getState()).toMatchObject({ status: 'paused', error: null })
+    if (operation === 'clear') expect(engine.getState()).toMatchObject({ status: 'idle', error: null })
+  })
+
+  it('handles a resolver that synchronously cancels and throws', async () => {
+    const media = new FakeMedia()
+    const engine = new PlaybackEngine({ media, resolver: { resolve: () => {
+      engine.pause()
+      throw new Error('synchronous resolver failure')
+    } } })
+    engine.replace([entry('first')])
+    await engine.play()
+    expect(engine.getState()).toMatchObject({ status: 'paused', error: null })
+    expect(media.source).toBeNull()
+    expect(media.playCalls).toBe(0)
+  })
+
   it('supports duplicate tracks as distinct queue entries and all queue operations', () => {
     const first = entry('entry-1')
     const duplicate = entry('entry-2')
@@ -622,7 +673,7 @@ describe('playback engine', () => {
     expect(engine.getState()).toMatchObject({ activeEntryId: null, durationSeconds: null, status: 'idle' })
   })
 
-  it('plays and pauses an already resolved source without resolving it again', async () => {
+  it('resolves a fresh source after pause and ignores the old session', async () => {
     const media = new FakeMedia()
     let resolveCount = 0
     const engine = new PlaybackEngine({
@@ -637,7 +688,7 @@ describe('playback engine', () => {
     expect(engine.getState().status).toBe('paused')
     await engine.play()
     expect(engine.getState().status).toBe('playing')
-    expect(resolveCount).toBe(1)
+    expect(resolveCount).toBe(2)
     const resumedSessionId = engine.getMediaSessionId()
     engine.handleMediaEvent({ type: 'error', message: 'stale event' }, 'entry-1', firstSessionId ?? -1)
     expect(engine.getState().status).toBe('playing')

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PlaybackQueueEntry, PlaybackState } from '@/lib/player/types'
+import { isDevToneEntry } from '@/lib/player/dev-tones'
 import { usePlaybackController, usePlaybackRuntimeStatus, usePlaybackSelector } from './PlaybackProvider'
 import { Artwork, Controls, Dock, DockInner, GlobalSpace, Heading, IconButton, Metadata, Panel, PanelContent, Progress, Queue, QueueRow, Sheet, Status, Volume } from './persistent-player.styles'
 
@@ -69,11 +70,12 @@ function Transport() {
   const playing = status === 'playing' || status === 'buffering' || status === 'loading'
   const index = queue.findIndex(entry => entry.entryId === active)
   const disabled = runtime !== 'ready' || !active
+  const playable = process.env.NODE_ENV === 'development' && isDevToneEntry(status === 'ended' ? queue[0] : queue[index])
   return (
     <Controls>
-      <IconButton type="button" title="Previous track" aria-label="Previous track" disabled={disabled || index <= 0} onClick={() => { void controller.previous().catch(() => {}) }}>&#9198;</IconButton>
-      <IconButton $primary type="button" title={playing ? 'Pause' : 'Play'} aria-label={playing ? 'Pause' : status === 'ended' ? 'Replay queue' : 'Play'} disabled={disabled} onClick={() => playing ? controller.pause() : void controller.play().catch(() => {})}>{playing ? '\u275A\u275A' : '\u25B6'}</IconButton>
-      <IconButton type="button" title="Next track" aria-label="Next track" disabled={disabled || index < 0 || index === queue.length - 1} onClick={() => { void controller.next().catch(() => {}) }}>&#9197;</IconButton>
+      <IconButton type="button" title="Previous track" aria-label="Previous track" disabled={disabled} onClick={() => { void controller.previous().catch(() => {}) }}>&#9198;</IconButton>
+      <IconButton $primary type="button" title={playing ? 'Pause' : 'Play'} aria-label={playing ? 'Pause' : status === 'ended' ? 'Replay queue' : 'Play'} disabled={disabled || (!playing && !playable)} onClick={() => playing ? controller.pause() : void controller.play().catch(() => {})}>{playing ? '\u275A\u275A' : '\u25B6'}</IconButton>
+      <IconButton type="button" title="Next track" aria-label="Next track" disabled={disabled} onClick={() => { void controller.next().catch(() => {}) }}>&#9197;</IconButton>
     </Controls>
   )
 }
@@ -116,8 +118,11 @@ function NowPlaying() {
 
 export function PlaybackStatus({ live = true }: { live?: boolean }) {
   const status = usePlaybackSelector(selectStatus)
+  const queue = usePlaybackSelector(selectQueue)
+  const active = usePlaybackSelector(selectActive)
   const runtime = usePlaybackRuntimeStatus()
-  const label = runtime === 'initializing' ? 'Initializing player' : runtime === 'error' ? 'Player unavailable' : ({ idle: 'Queue is empty', loading: 'Loading', buffering: 'Buffering', playing: 'Playing', paused: 'Paused', ended: 'Queue ended', error: 'Playback unavailable' })[status]
+  const unavailable = active && (process.env.NODE_ENV !== 'development' || !isDevToneEntry(queue.find(entry => entry.entryId === active)))
+  const label = runtime === 'initializing' ? 'Initializing player' : runtime === 'error' ? 'Player unavailable' : unavailable && status !== 'ended' ? 'Playback unavailable' : ({ idle: 'Queue is empty', loading: 'Loading', buffering: 'Buffering', playing: 'Playing', paused: 'Paused', ended: 'Queue ended', error: 'Playback unavailable' })[status]
   return <Status role={live ? 'status' : undefined} aria-live={live ? 'polite' : undefined}>{label}</Status>
 }
 
@@ -166,7 +171,8 @@ export function ExpandedContent({ close, liveStatus = true }: { close: () => voi
       <Timeline />
       <Transport />
       <VolumeControl />
-      <button type="button" disabled={!active || runtime !== 'ready'} onClick={() => { void controller.restart().catch(() => {}) }}>Restart track</button>
+      {process.env.NODE_ENV === 'development' && isDevToneEntry(queue.find(entry => entry.entryId === active)) &&
+        <button type="button" disabled={runtime !== 'ready'} onClick={() => { void controller.restart().catch(() => {}) }}>Restart track</button>}
       <h3>Queue <span>({queue.length})</span></h3>
       <span className="queue-announcement" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
       {queue.length === 0 ? <p>Your queue is empty.</p> : <Queue aria-label="Playback queue">{queue.map((entry, index) => (

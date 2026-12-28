@@ -3,6 +3,26 @@ import { PLAYER_STORAGE_KEY, restorePlaybackSnapshot, serializePlaybackSnapshot 
 import { DEFAULT_PLAYBACK_STATE, denyPlaybackSource, denyPlaybackSourcePolicy } from './types'
 import type { PlaybackEvent, PlaybackMediaPort, PlaybackMediaSession, PlaybackQueueEntry, PlaybackSourcePolicy, PlaybackSourceResolver, PlaybackState } from './types'
 
+async function resolveWithCancellation(resolver: PlaybackSourceResolver, entry: PlaybackQueueEntry, signal: AbortSignal) {
+  let abort: (() => void) | undefined
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    abort = () => reject(new Error('Playback resolution cancelled'))
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+  })
+  try {
+    let resolution: ReturnType<PlaybackSourceResolver['resolve']>
+    try {
+      resolution = resolver.resolve(entry, signal)
+    } catch (error) {
+      resolution = Promise.reject(error)
+    }
+    return await Promise.race([resolution, cancelled])
+  } finally {
+    if (abort) signal.removeEventListener('abort', abort)
+  }
+}
+
 function validatePlaybackSource(source: unknown, entry: PlaybackQueueEntry, policy: PlaybackSourcePolicy) {
   if (typeof source !== 'object' || source === null || Array.isArray(source)) {
     throw new Error('Playback source is malformed')
@@ -177,12 +197,9 @@ export class PlaybackEngine {
     this.resolverController = controller
     this.commit({ ...this.state, status: 'loading', error: null })
     try {
-      const source = this.resolvedSource ?? validatePlaybackSource(
-        await this.resolver.resolve(entry, controller.signal),
-        entry,
-        this.sourcePolicy
-      )
+      const resolved = this.resolvedSource ?? await resolveWithCancellation(this.resolver, entry, controller.signal)
       if (!this.isCurrent(generation, controller, entry.entryId)) return
+      const source = this.resolvedSource ?? validatePlaybackSource(resolved, entry, this.sourcePolicy)
       const session: PlaybackMediaSession = { entryId: entry.entryId, sessionId: generation }
       const sourceChanged = this.resolvedSource !== source || this.resolvedEntryId !== entry.entryId
       this.activeMediaSessionId = generation
@@ -202,9 +219,9 @@ export class PlaybackEngine {
       this.commit({ ...this.state, status: 'playing', error: null })
     } catch {
       if (!this.isCurrent(generation, controller, entry.entryId)) return
-      this.activeMediaSessionId = null
-      this.media.setSession?.(null)
+      this.clearResolvedSource()
       try { this.media.pause() } catch {}
+      this.media.setSource(null)
       this.commit({ ...this.state, status: 'error', error: 'Playback is unavailable' })
     }
   }
@@ -218,10 +235,10 @@ export class PlaybackEngine {
 
   pause(): void {
     this.invalidateResolution()
-    this.activeMediaSessionId = null
-    this.media.setSession?.(null)
+    this.clearResolvedSource()
     this.media.pause()
-    if (this.state.activeEntryId) this.commit({ ...this.state, status: 'paused' })
+    this.media.setSource(null)
+    if (this.state.activeEntryId) this.commit({ ...this.state, status: 'paused', error: null })
   }
 
   async next(): Promise<void> {
@@ -231,7 +248,7 @@ export class PlaybackEngine {
       this.clearResolvedSource()
       this.media.pause()
       this.media.setSource(null)
-      this.commit({ ...this.state, status: 'ended', positionSeconds: this.state.durationSeconds ?? this.state.positionSeconds })
+      this.commit({ ...this.state, status: 'ended', positionSeconds: this.state.durationSeconds ?? this.state.positionSeconds, error: null })
       return
     }
     this.select(nextEntryId)
@@ -293,14 +310,14 @@ export class PlaybackEngine {
       this.commit({ ...this.state, status: 'playing' })
     } else if (event.type === 'paused') {
       this.invalidateResolution()
-      this.activeMediaSessionId = null
-      this.media.setSession?.(null)
-      this.commit({ ...this.state, status: 'paused' })
+      this.clearResolvedSource()
+      this.media.setSource(null)
+      this.commit({ ...this.state, status: 'paused', error: null })
     } else if (event.type === 'error') {
       this.invalidateResolution()
-      this.activeMediaSessionId = null
-      this.media.setSession?.(null)
+      this.clearResolvedSource()
       try { this.media.pause() } catch {}
+      this.media.setSource(null)
       this.commit({ ...this.state, status: 'error', error: 'Playback is unavailable' })
     } else {
       if (!Number.isFinite(event.positionSeconds) || event.positionSeconds < 0) return

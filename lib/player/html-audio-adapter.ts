@@ -195,7 +195,7 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
     if (name === 'loadstart') return { type: 'loading' }
     if (name === 'waiting' || name === 'stalled') return { type: 'waiting' }
     if (name === 'playing') return { type: 'playing' }
-    if (name === 'pause') return this.audio.ended ? null : { type: 'paused' }
+    if (name === 'pause') return this.audio.ended || !this.audio.paused ? null : { type: 'paused' }
     if (name === 'ended') return this.audio.ended ? { type: 'ended' } : null
     if (name === 'error') return { type: 'error', message: 'Audio playback failed' }
     return {

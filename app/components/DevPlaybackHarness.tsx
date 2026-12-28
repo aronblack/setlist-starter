@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { isDevToneEntry } from '@/lib/player/dev-tones'
 import { usePlaybackController, usePlaybackRuntimeStatus, usePlaybackState } from './PlaybackProvider'
 
 const DEMO_RECORDING_ID = 'dev-generated-tones'
@@ -43,11 +44,11 @@ export default function DevPlaybackHarness() {
           <div role="status" aria-live="polite">Status: {state.status}{state.error ? `: ${state.error}` : ''}</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             <button type="button" onClick={() => controller.replace(DEMO_ENTRIES)} disabled={runtime !== 'ready'}>Load three tones</button>
-            <button type="button" onClick={() => advance(-1)} disabled={!state.queue.length}>Previous</button>
-            <button type="button" onClick={isPlaying ? () => controller.pause() : play} disabled={!state.activeEntryId}>
+            <button type="button" onClick={() => advance(-1)} disabled={runtime !== 'ready' || !state.activeEntryId}>Previous</button>
+            {(isPlaying || isDevToneEntry(state.status === 'ended' ? state.queue[0] : activeEntry)) && <button type="button" onClick={isPlaying ? () => controller.pause() : play}>
               {isPlaying ? 'Pause' : 'Play'}
-            </button>
-            <button type="button" onClick={() => advance(1)} disabled={!state.queue.length}>Next</button>
+            </button>}
+            <button type="button" onClick={() => advance(1)} disabled={runtime !== 'ready' || !state.activeEntryId}>Next</button>
             <button type="button" onClick={() => controller.setMuted(!state.muted)} disabled={runtime !== 'ready'}>{state.muted ? 'Unmute' : 'Mute'}</button>
           </div>
           <label>

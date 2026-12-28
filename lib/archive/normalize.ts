@@ -459,19 +459,20 @@ function normalizeTracks(
       ? JSON.stringify([identifier, group.root?.filename])
       : JSON.stringify([identifier, group.members.map(candidate => candidate.identity).sort(compareText)])
     setNumbersByTrackId.set(id, representative.setNumber)
-    const knownTitles = group.members.flatMap(candidate =>
+    const publicMembers = group.members.filter(candidate => candidate.filePrivate !== true)
+    const knownTitles = publicMembers.flatMap(candidate =>
       candidate.title && candidate.normalizedTitle
         ? [{ title: candidate.title, normalizedTitle: candidate.normalizedTitle }]
         : []
     )
     const distinctTitles = new Set(knownTitles.map(candidate => candidate.normalizedTitle))
     const logicalTitle = distinctTitles.size === 1
-      ? group.root?.title ?? knownTitles.map(candidate => candidate.title).sort(compareText)[0] ?? null
+      ? (group.root?.filePrivate !== true ? group.root?.title : null) ?? knownTitles.map(candidate => candidate.title).sort(compareText)[0] ?? null
       : null
-    const explicitTrackNumbers = new Set(group.members.flatMap(candidate =>
+    const explicitTrackNumbers = new Set(publicMembers.flatMap(candidate =>
       candidate.explicitTrackNumber === null ? [] : [candidate.explicitTrackNumber]
     ))
-    const inferredTrackNumbers = new Set(group.members.flatMap(candidate =>
+    const inferredTrackNumbers = new Set(publicMembers.flatMap(candidate =>
       candidate.trackNumber === null ? [] : [candidate.trackNumber]
     ))
     const logicalTrackNumber = explicitTrackNumbers.size === 1

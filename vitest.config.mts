@@ -8,6 +8,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': resolve(projectRoot),
+      'server-only': resolve(projectRoot, 'node_modules/next/dist/compiled/server-only/empty.js'),
     },
   },
   test: {

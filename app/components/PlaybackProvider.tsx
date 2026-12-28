@@ -120,8 +120,12 @@ export function usePlaybackSelector<T>(selector: (state: PlaybackState) => T, is
   const controller = usePlaybackController()
   const committed = useRef<{ value: T } | null>(null)
   const [getSnapshot, getServerSnapshot] = useMemo(() => {
-    const select = createPlaybackSelection(selector, isEqual, () => committed.current)
-    return [() => select(controller.getSnapshot()), () => select(controller.getServerSnapshot())] as const
+    let select: ((snapshot: PlaybackState) => T) | undefined
+    const selectSnapshot = (snapshot: PlaybackState) => {
+      select ??= createPlaybackSelection(selector, isEqual, () => committed.current)
+      return select(snapshot)
+    }
+    return [() => selectSnapshot(controller.getSnapshot()), () => selectSnapshot(controller.getServerSnapshot())] as const
   }, [controller, selector, isEqual])
   const value = useSyncExternalStore(controller.subscribe, getSnapshot, getServerSnapshot)
   useEffect(() => { committed.current = { value } }, [value])

@@ -52,6 +52,45 @@ function failure(status: number, code: string, message: string): ArchiveItemFail
   return { status, code, message }
 }
 
+function publicText(value: string | null): string | null {
+  if (!value) return null
+
+  let removed = false
+  const words = value.split(/\s+/).map(word => {
+    const markers = /\/\/|www\.|(?:blob|data|file|javascript|mailto|tel):/gi
+    let match: RegExpExecArray | null
+    while ((match = markers.exec(word)) !== null) {
+      let start = match.index
+      const nonhierarchical = /^(?:blob|data|file|javascript|mailto|tel):$/i.test(match[0])
+      if (nonhierarchical && (markers.lastIndex === word.length || (start > 0 && /[a-z0-9+.-]/i.test(word[start - 1])))) continue
+      let hierarchical = false
+      if (match[0] === '//' && start > 0 && word[start - 1] === ':') {
+        let schemeStart = start - 1
+        while (schemeStart > 0 && /[a-z0-9+.-]/i.test(word[schemeStart - 1])) schemeStart -= 1
+        if (/[a-z]/i.test(word[schemeStart] ?? '')) {
+          start = schemeStart
+          hierarchical = true
+        }
+      }
+      removed = true
+      if (word.slice(0, start).includes('@')) return ''
+      if (!hierarchical && !nonhierarchical && start > 0 && /[a-z0-9.]/i.test(word[start - 1])) return ''
+      while (start > 0 && /[([{<]/.test(word[start - 1])) start -= 1
+      return word.slice(0, start)
+    }
+    return word
+  })
+
+  if (!removed) return /[\p{L}\p{N}]/u.test(value) ? value : null
+  let result = words.join(' ').replace(/\(\s*\)|\[\s*\]|\{\s*\}|<\s*>/g, ' ').trim()
+  let start = 0
+  let end = result.length
+  while (start < end && /[\s,;:|\-\])}>]/.test(result[start])) start += 1
+  while (end > start && /[\s,;:|\-([{<]/.test(result[end - 1])) end -= 1
+  result = result.slice(start, end).replace(/\s+/g, ' ')
+  return /[\p{L}\p{N}]/u.test(result) ? result : null
+}
+
 function mapArchiveError(error: unknown): ArchiveItemFailure {
   if (error instanceof ArchiveUpstreamError) {
     if (error.status === 404) {
@@ -76,7 +115,7 @@ function mapArchiveError(error: unknown): ArchiveItemFailure {
   return failure(500, 'internal_error', 'Unable to process this request')
 }
 
-function descriptiveTrackIdentity(id: string): string {
+export function descriptiveTrackIdentity(id: string): string {
   return `archive-sha256:${createHash('sha256').update(id, 'utf8').digest('hex')}`
 }
 
@@ -116,13 +155,13 @@ export async function getArchiveItem(identifier: string | null, options?: { incl
       ? []
       : normalized.tracks
         .filter(track => track.selectedFormat !== null)
-        .map(({ id, title, discNumber, trackNumber, durationSeconds, order }) => ({
+        .map(({ id, title, discNumber, trackNumber, durationSeconds }, index) => ({
           ...(options?.includeTrackIds && identityCounts.get(id) === 1 ? { id: descriptiveTrackIdentity(id) } : {}),
-          title,
+          title: publicText(title),
           discNumber,
           trackNumber,
           durationSeconds,
-          order
+          order: index + 1
         }))
 
     const availability: ArchiveItemAvailability = isUnavailable
@@ -141,13 +180,13 @@ export async function getArchiveItem(identifier: string | null, options?: { incl
       ? { identifier: recording.identifier, itemUrl: recording.itemUrl }
       : {
         identifier: recording.identifier,
-        title: recording.title,
-        artist: recording.artist,
-        date: recording.concertDate,
-        venue: recording.venue,
-        location: recording.location,
-        source: recording.source,
-        attribution: recording.attribution,
+        title: publicText(recording.title),
+        artist: publicText(recording.artist),
+        date: publicText(recording.concertDate),
+        venue: publicText(recording.venue),
+        location: publicText(recording.location),
+        source: publicText(recording.source),
+        attribution: publicText(recording.attribution),
         itemUrl: recording.itemUrl
       }
 

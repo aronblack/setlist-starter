@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import cornellCapture from './fixtures/archive/archive-cornell.compact.json'
 import cornellFormatted from './fixtures/archive/archive-cornell.formatted.json'
 import soundboardCapture from './fixtures/archive/archive-soundboard.compact.json'
 import { getArchiveItem } from '../lib/archive/item-service'
 import { normalizeArchiveRecording } from '../lib/archive/normalize'
 import { archiveTrackForDraft } from '../lib/builder/archive-track'
-import { emptyDraft, queueFromDraft, updateSynchronizedDraft } from '../lib/builder/draft'
+import { emptyDraft, loadDraft, queueFromDraft, updateSynchronizedDraft } from '../lib/builder/draft'
 import { PlaybackEngine } from '../lib/player/engine'
 import type { PlaybackMediaPort } from '../lib/player/types'
+import AddStudioTrack from '../app/components/AddStudioTrack'
 
 const cornellIdentifier = 'gd1977-05-08.137572.mtx-2aud.dusborne.flac16'
 const soundboardIdentifier = 'gd66-10-07.sbd.unknown.14102.sbeok.shnf'
@@ -33,6 +36,110 @@ afterEach(() => {
 })
 
 describe('getArchiveItem', () => {
+  it('does not project private-only original metadata onto a public derivative', async () => {
+    stubFetch(jsonResponse({ metadata: { title: 'Public recording' }, files: [
+      { name: 'secret.flac', source: 'original', private: 'true', title: 'Private title', track: '42' },
+      { name: 'public.mp3', source: 'derivative', original: 'secret.flac' }
+    ] }))
+    const result = await getArchiveItem('identity-test', { includeTrackIds: true })
+    if (!result.ok) throw new Error('Expected recording')
+    expect(result.tracks).toHaveLength(1)
+    expect(result.tracks[0]).toMatchObject({ title: null, trackNumber: null })
+    expect(result.tracks[0].id).toMatch(/^archive-sha256:[a-f0-9]{64}$/)
+    expect(JSON.stringify(result)).not.toContain('Private title')
+  })
+
+  it('removes URL tokens from public descriptions without changing ordinary titles or the item link', async () => {
+    stubFetch(jsonResponse({ metadata: {
+      title: 'Normal recording', artist: 'See https://secret.test/token', venue: 'www.secret.test/venue',
+      source: 'ftp://secret.test/audio', location: 'blob:private-data', attribution: 'Normal attribution'
+    }, files: [
+      { name: 'one.mp3', source: 'original', title: 'Normal title', track: '1' },
+      { name: 'two.mp3', source: 'original', title: 'Link https://secret.test/audio', track: '2' }
+    ] }))
+    const result = await getArchiveItem('identity-test', { includeTrackIds: true })
+    if (!result.ok) throw new Error('Expected recording')
+    expect(result.recording).toMatchObject({ title: 'Normal recording', artist: 'See', venue: null, location: null, source: null, attribution: 'Normal attribution', itemUrl: 'https://archive.org/details/identity-test' })
+    expect(result.tracks.map(track => track.title)).toEqual(['Normal title', 'Link'])
+    expect(result.tracks.every(track => /^archive-sha256:/.test(track.id ?? ''))).toBe(true)
+    expect(JSON.stringify(result)).not.toContain('secret.test')
+  })
+
+  it('sanitizes punctuation-adjacent URLs and arrays without exposing URL content', async () => {
+    stubFetch(jsonResponse({ metadata: {
+      title: ['Concert (//user:password@example.test/notes?token=secret)', 'Ignored'],
+      artist: ['https://example.test/artist?token=secret'],
+      date: '1977-05-08', venue: 'Barton Hall',
+      location: 'Ithaca (https://example.test/location?token=secret)',
+      source: 'Soundboard [ftp://user:password@example.test/source?token=secret]',
+      attribution: 'Taper ( //example.test/credits?token=secret )'
+    }, files: [
+      { name: 'one.mp3', title: 'Dark Star (https://example.test/notes?token=secret)', track: '1' },
+      { name: 'two.mp3', title: 'Morning Dew(//user:password@example.test/audio.mp3?token=secret)', track: '2' },
+      { name: 'three.mp3', title: '(//example.test/only.mp3?token=secret)', track: '3' },
+      { name: 'four.mp3', title: ['Song [data:audio/private?token=secret]', 'Ignored'], track: '4' },
+      { name: 'five.mp3', title: ' ( https://example.test/only?token=secret ) ', track: '5' },
+      { name: 'six.mp3', title: 'Dark Star (//example.test/notes?token=secret)', track: '6' },
+      { name: 'seven.mp3', title: 'user@example.test@//example.test/private?token=secret', track: '7' },
+      { name: 'eight.mp3', title: `Title ${'('.repeat(20000)}x https://example.test/notes`, track: '8' },
+      { name: 'nine.mp3', title: 'example.test//private.mp3?token=secret', track: '9' },
+      { name: 'ten.mp3', title: '( -- )', track: '10' }
+    ] }))
+    const result = await getArchiveItem('identity-test', { includeTrackIds: true })
+    if (!result.ok) throw new Error('Expected recording')
+    expect(result.recording).toMatchObject({ title: 'Concert', artist: null, date: '1977-05-08', venue: 'Barton Hall', location: 'Ithaca', source: 'Soundboard', attribution: 'Taper' })
+    expect(result.tracks.map(track => track.title)).toEqual(['Dark Star', 'Morning Dew', null, 'Song', null, 'Dark Star', null, `Title ${'('.repeat(20000)}x`, null, null])
+    expect(archiveTrackForDraft(result.recording, result.tracks[0]).identity?.title).toBe('Dark Star')
+    expect(archiveTrackForDraft(result.recording, result.tracks[2]).identity).toBeNull()
+    expect(JSON.stringify(result)).not.toMatch(/example\.test|password|token=|only\.mp3|audio\.mp3|private\?/i)
+  })
+
+  it('preserves colon-separated titles through Studio while sanitizing URL evidence', async () => {
+    stubFetch(jsonResponse({ metadata: { title: 'Set:One', venue: 'metadata:verified' }, files: [
+      { name: 'one.mp3', title: 'Drums:Space', track: '1' },
+      { name: 'two.mp3', title: 'Jam(custom+audio://example.test/secret)', track: '2' },
+      { name: 'three.mp3', title: 'Song(//example.test/private)', track: '3' },
+      { name: 'four.mp3', title: 'Set [JaVaScRiPt:alert-secret]', track: '4' },
+      { name: 'five.mp3', title: 'Encore:Finale', track: '5' },
+      { name: 'six.mp3', title: `${'A'.repeat(20000)}:Finale`, track: '6' },
+      { name: 'seven.mp3', title: 'Data:', track: '7' }
+    ] }))
+    const result = await getArchiveItem('identity-test', { includeTrackIds: true })
+    if (!result.ok) throw new Error('Expected recording')
+    expect(result.recording).toMatchObject({ title: 'Set:One', venue: 'metadata:verified' })
+    expect(result.tracks.map(track => track.title)).toEqual(['Drums:Space', 'Jam', 'Song', 'Set', 'Encore:Finale', `${'A'.repeat(20000)}:Finale`, 'Data:'])
+    expect(JSON.stringify(result)).not.toMatch(/example\.test|alert-secret|private/)
+
+    const converted = archiveTrackForDraft(result.recording, result.tracks[0])
+    expect(converted.identity?.title).toBe('Drums:Space')
+    expect(renderToStaticMarkup(createElement(AddStudioTrack, { track: converted, title: 'Drums:Space' }))).not.toContain('disabled=""')
+    if (!converted.identity) throw new Error('Expected addable track')
+    const identity = converted.identity
+    const values = new Map<string, string>()
+    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
+    const locks = { request: async <T>(_name: string, callback: () => T | PromiseLike<T>): Promise<T> => callback() }
+    await updateSynchronizedDraft(storage, locks, () => 'unused', draft => ({
+      ...draft, items: [...draft.items, { id: 'entry', section: 'Set One', title: identity.title, segue: false, identity, legacy: false }]
+    }))
+    expect(loadDraft(storage, () => 'unused').draft.items[0]).toMatchObject({ title: 'Drums:Space', identity: { title: 'Drums:Space' } })
+  })
+
+  it('assigns consecutive public order after filtering without changing normalized ordering', async () => {
+    const payload = { metadata: { title: 'Test' }, files: [
+      { name: 'private.mp3', title: 'Private', track: '1', private: 'true' },
+      { name: 'first.mp3', title: 'First', track: '2' },
+      { name: 'unsupported.wav', title: 'Unsupported', track: '3' },
+      { name: 'second.mp3', title: 'Second', track: '4' }
+    ] }
+    const normalized = normalizeArchiveRecording('identity-test', payload)
+    expect(normalized.tracks.map(track => track.order)).toEqual([1, 2, 3, 4])
+    stubFetch(jsonResponse(payload))
+    const result = await getArchiveItem('identity-test')
+    if (!result.ok) throw new Error('Expected recording')
+    expect(result.tracks.map(track => [track.title, track.order])).toEqual([['First', 1], ['Second', 2]])
+    expect(JSON.stringify(result)).not.toMatch(/Private|private\.mp3|unsupported\.wav/)
+  })
+
   it('exposes opaque identities only when requested', async () => {
     const payload = {
       metadata: { title: 'Test recording' },
@@ -84,8 +191,21 @@ describe('getArchiveItem', () => {
     expect(draft.items).toHaveLength(22)
     const queue = queueFromDraft(draft)
     expect(queue).toHaveLength(22)
+    expect(result.recording.identifier).toBe(cornellIdentifier)
+    expect(result.tracks).toHaveLength(22)
+    expect(result.tracks.every(track => /^archive-sha256:[a-f0-9]{64}$/.test(track.id ?? ''))).toBe(true)
+    expect(queue.every(entry => entry.recordingId === cornellIdentifier)).toBe(true)
+    expect(queue.every(entry => /^archive-sha256:[a-f0-9]{64}$/.test(entry.trackId))).toBe(true)
     expect(queue.every(entry => entry.sourceType === null)).toBe(true)
-    expect(JSON.stringify(queue)).not.toMatch(/https?:\/\/|\.mp3|\.flac/i)
+    for (const entry of queue) {
+      expect(Object.keys(entry).sort()).toEqual(['date', 'durationSeconds', 'entryId', 'recordingId', 'sourceType', 'title', 'trackId', 'venue'])
+    }
+    const serialized = JSON.stringify(queue)
+    expect(serialized).not.toMatch(/(?:[a-z][a-z0-9+.-]*:)?\/\/|(?:blob|data):/i)
+    for (const file of cornellFormatted.files) {
+      if (file.name) expect(serialized).not.toContain(file.name)
+      if ('original' in file && file.original) expect(serialized).not.toContain(file.original)
+    }
   })
 
   it('omits invalid optional fields and reports invalid titles before adding', () => {

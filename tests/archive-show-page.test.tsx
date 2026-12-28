@@ -117,6 +117,24 @@ describe('Archive show page', () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>/)
   })
 
+  it('renders sanitized titles as addable and URL-only titles as unavailable in public order', async () => {
+    stubFetch({ metadata: { title: 'Concert (//example.test/notes?token=secret)', venue: 'Barton Hall' }, files: [
+      { name: 'private.mp3', title: 'Private', track: '1', private: 'true' },
+      { name: 'first.mp3', title: 'Dark Star (https://example.test/notes?token=secret)', track: '2' },
+      { name: 'second.mp3', title: '(//user:password@example.test/audio.mp3?token=secret)', track: '3' }
+    ] })
+    const html = await render('sanitized-show')
+    expect(html).toContain('Concert')
+    expect(html).toContain('Barton Hall')
+    expect(html).toContain('aria-label="Add Dark Star to setlist"')
+    expect(html).toContain('Title not listed')
+    expect(html).toContain('This track cannot be added because its title is missing or invalid.')
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>/)
+    expect(html).toContain('>01<')
+    expect(html).toContain('>02<')
+    expect(html).not.toMatch(/example\.test|password|token=|audio\.mp3|private\.mp3|<audio|archive\.org\/download/i)
+  })
+
   it('shows an honest empty-list state without an embedded player', async () => {
     stubFetch({ metadata: { title: 'Metadata only' }, files: [{ name: 'track.wav' }] })
     const html = await render('metadata-only')
