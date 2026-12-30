@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPlaybackSelection, PlaybackController } from '@/lib/player/controller'
+import { archiveSourcePolicy, archiveSourceResolver } from '@/lib/player/archive-source'
 import { PlaybackEngine } from '@/lib/player/engine'
 import { HtmlAudioAdapter } from '@/lib/player/html-audio-adapter'
 import type { PlaybackStorage } from '@/lib/player/engine'
@@ -34,18 +35,18 @@ export default function PlaybackProvider({ children }: { children: React.ReactNo
     let disposeDevelopmentSources: (() => void) | null = null
 
     const initialize = async () => {
-      let resolver: PlaybackSourceResolver | undefined
-      let sourcePolicy: PlaybackSourcePolicy | undefined
+      let resolver: PlaybackSourceResolver = archiveSourceResolver
+      let sourcePolicy: PlaybackSourcePolicy = archiveSourcePolicy
 
       if (process.env.NODE_ENV === 'development') {
-        const { createDevToneSources } = await import('@/lib/player/dev-tones')
+        const { createDevToneSources, isDevToneEntry } = await import('@/lib/player/dev-tones')
         const sources = createDevToneSources()
         if (!active) {
           sources.dispose()
           return
         }
-        resolver = sources.resolver
-        sourcePolicy = sources.sourcePolicy
+        resolver = { resolve: (entry, signal) => isDevToneEntry(entry) ? sources.resolver.resolve(entry, signal) : archiveSourceResolver.resolve(entry, signal) }
+        sourcePolicy = { isAuthorized: (url, entry) => isDevToneEntry(entry) ? sources.sourcePolicy.isAuthorized(url, entry) : archiveSourcePolicy.isAuthorized(url, entry) }
         disposeDevelopmentSources = sources.dispose
       }
 

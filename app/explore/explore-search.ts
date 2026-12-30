@@ -80,6 +80,13 @@ export function getExploreItemTitle(item: ExploreItem): string {
   return item.title?.trim() || item.identifier
 }
 
+export function getExploreRecordingHref(item: ExploreItem): string {
+  const date = item.date?.match(/^(\d{4}-\d{2}-\d{2})(?:T.*)?$/)?.[1]
+  const canonicalDate = date && isValidExploreDate(date) ? date : null
+  const year = canonicalDate?.slice(0, 4) ?? (item.year && /^\d{4}$/.test(item.year) ? item.year : 'unknown')
+  return `/shows/${encodeURIComponent(year)}/${encodeURIComponent(canonicalDate ?? 'unknown')}/${encodeURIComponent(item.identifier)}`
+}
+
 export function getSafeSearchError(value: unknown): string | null {
   if (!isRecord(value) || !isRecord(value.error)) return null
   const code = value.error.code

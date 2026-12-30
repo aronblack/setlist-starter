@@ -6,6 +6,7 @@ import {
   appendUniqueRecordings,
   buildExploreSearchUrl,
   getExploreItemTitle,
+  getExploreRecordingHref,
   getSafeSearchError,
   isExploreSearchPayload,
   normalizeExploreFilters,
@@ -283,9 +284,7 @@ export default function ExplorePage() {
 
       <ResultList aria-label='Recording search results'>
         {items.map(item => {
-          const year = item.year ?? 'unknown'
-          const date = item.date ?? 'unknown'
-          const showHref = `/shows/${encodeURIComponent(year)}/${encodeURIComponent(date)}/${encodeURIComponent(item.identifier)}`
+          const showHref = getExploreRecordingHref(item)
           const metadata = [item.date, item.venue, item.location, item.artist].filter((value): value is string => Boolean(value))
 
           return (

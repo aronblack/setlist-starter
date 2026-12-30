@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PlaybackEngine } from '../lib/player/engine'
 import { adjacentQueueEntryId, addQueueEntries, entryAfterRemoval, removeQueueEntry, reorderQueue, replaceQueue } from '../lib/player/queue'
 import { parsePlaybackSnapshot, PLAYER_STORAGE_KEY, restorePlaybackSnapshot, serializePlaybackSnapshot } from '../lib/player/persistence'
@@ -105,6 +105,36 @@ describe('identity playback queue', () => {
     expect(engine.getState()).toMatchObject({ activeEntryId: 'second', status: 'playing', error: null })
     expect(media.source).toEqual({ url: 'mock://second' })
     expect(media.playCalls).toBe(1)
+  })
+
+  it('times out a stalled resolver, aborts it, and ignores a late rejection', async () => {
+    vi.useFakeTimers()
+    try {
+      const pending = deferred<PlaybackSource>()
+      const media = new FakeMedia()
+      let resolverSignal: AbortSignal | undefined
+      const engine = new PlaybackEngine({ media, sourcePolicy: allowTestMockSources, resolver: {
+        resolve: (item, signal) => {
+          if (item.entryId === 'second') return Promise.resolve({ url: 'mock://second' })
+          resolverSignal = signal
+          return pending.promise
+        }
+      } })
+      engine.replace([entry('first')])
+      const playing = engine.play()
+      await vi.advanceTimersByTimeAsync(10_000)
+      await playing
+      expect(resolverSignal?.aborted).toBe(true)
+      expect(engine.getState()).toMatchObject({ status: 'error', error: 'Playback is unavailable' })
+      engine.replace([entry('second')])
+      await engine.play()
+      pending.reject(new Error('late resolver failure'))
+      await Promise.resolve()
+      expect(engine.getState()).toMatchObject({ activeEntryId: 'second', status: 'playing' })
+      engine.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it.each(['pause', 'clear', 'dispose'] as const)('settles an ignored abort after %s before the resolver finishes', async operation => {

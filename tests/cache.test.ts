@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createOptionalCache, resolveRedisConfig } from '../lib/kv'
+import { createOptionalCache, createPlaybackGuard, resolveRedisConfig } from '../lib/kv'
 
 afterEach(() => vi.useRealTimers())
 
@@ -82,5 +82,30 @@ describe('optional cache', () => {
 
     await vi.advanceTimersByTimeAsync(200)
     await expect(cache.set('key', 1, { ex: 60 })).resolves.toBe('OK')
+  })
+})
+
+describe('distributed playback guard', () => {
+  it('fails closed without a backend, on errors, and for unexpected results', async () => {
+    await expect(createPlaybackGuard(() => null).acquire('lease')).resolves.toBe('unavailable')
+    await expect(createPlaybackGuard(() => ({ eval: async () => { throw new Error('backend failure') } })).acquire('lease')).resolves.toBe('unavailable')
+    await expect(createPlaybackGuard(() => ({ eval: async () => 'unexpected' })).acquire('lease')).resolves.toBe('unavailable')
+  })
+
+  it('distinguishes a limited request and releases acquired leases', async () => {
+    const evaluate = vi.fn().mockResolvedValueOnce(0).mockResolvedValueOnce(1).mockResolvedValueOnce(1)
+    const guard = createPlaybackGuard(() => ({ eval: evaluate }))
+    await expect(guard.acquire('first')).resolves.toBe('limited')
+    await expect(guard.acquire('second')).resolves.toBe('allowed')
+    await guard.release('second')
+    expect(evaluate).toHaveBeenLastCalledWith(expect.stringContaining('ZREM'), ['playback:guard:v1:leases'], ['second'])
+  })
+
+  it('fails closed when the backend stalls', async () => {
+    vi.useFakeTimers()
+    const guard = createPlaybackGuard(() => ({ eval: () => new Promise(() => {}) }))
+    const result = guard.acquire('lease')
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(result).resolves.toBe('unavailable')
   })
 })

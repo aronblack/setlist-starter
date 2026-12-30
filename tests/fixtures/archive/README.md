@@ -7,3 +7,7 @@ The `*.compact.json` files are local extracts of those captures for deterministi
 Compact files omit infrastructure fields, checksums, unrelated image/review/user data, and non-audio derivatives not needed for the tested behavior. The compact Cornell file omits AFPK rows; AFPK and other non-audio exclusion is also covered by a small synthetic test row. The compact fixture does not establish rights or playback permission.
 
 Explicit-lineage track IDs use `[recording identifier, exact original filename]`. Changing identity from prior synthetic grouping matters only if normalized tracks have already been persisted; this project has no stored-track migration in this assignment.
+
+`archive-1988-candyman.compact.json` is a sanitized extract of the user-supplied 1988-03-16 audience metadata capture. It retains only item identity, collection, date, media type, subject and the Candyman FLAC, MP3 and Ogg file fields used by the resolver. It preserves the absence of access and privacy flags; it is not evidence of current availability.
+
+`archive-1976-restricted.compact.json` and `archive-1989-sbd-restricted.compact.json` contain the item access fields and first FLAC/MP3 pair from the user-supplied captures. They preserve the explicit item restriction and private original flags, as well as the absent MP3 privacy flag. They do not establish current public accessibility or contain the complete recordings.

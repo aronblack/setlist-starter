@@ -158,6 +158,57 @@ describe('local builder drafts', () => {
     expect(loadDraft(local, () => 'unused').draft.items.map(item => item.id)).toEqual(['added', 'later'])
   })
 
+  it('does not replace a newer player intent after a delayed draft lock, and still saves later edits', async () => {
+    const local = storage()
+    const shared = locks()
+    saveDraft(local, { ...emptyDraft(), items: [tone('old')] })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const held = shared.request(DRAFT_KEY, () => gate)
+    const controller = new PlaybackController()
+    const replace = vi.spyOn(controller, 'replace')
+    const intent = controller.beginIntent()
+    const load = withSynchronizedDraft(local, shared, () => 'unused', draft =>
+      controller.replaceIfCurrentIntent(intent, queueFromDraft(draft)))
+    controller.replace(createDevToneQueue())
+    const edit = updateSynchronizedDraft(local, shared, () => 'unused', draft => ({ ...draft, title: 'Saved after load' }))
+    release()
+    await held
+    expect(await load).toBe(false)
+    expect(replace).toHaveBeenCalledOnce()
+    await edit
+    expect(loadDraft(local, () => 'unused').draft.title).toBe('Saved after load')
+  })
+
+  it('does not replace the player when navigation aborts a pending studio lock', async () => {
+    const local = storage()
+    const shared = locks()
+    saveDraft(local, { ...emptyDraft(), items: [tone('old')] })
+    let release!: () => void
+    const held = shared.request(DRAFT_KEY, () => new Promise<void>(resolve => { release = resolve }))
+    await Promise.resolve()
+    const controller = new PlaybackController()
+    const replace = vi.spyOn(controller, 'replace')
+    const intent = controller.beginIntent()
+    const lifetime = new AbortController()
+    const load = withSynchronizedDraft(local, shared, () => 'unused', draft =>
+      controller.replaceIfCurrentIntent(intent, queueFromDraft(draft), lifetime.signal))
+    lifetime.abort()
+    release()
+    await held
+    expect(await load).toBe(false)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('does not undo a studio queue replacement completed before navigation', () => {
+    const controller = new PlaybackController()
+    const replace = vi.spyOn(controller, 'replace')
+    const lifetime = new AbortController()
+    expect(controller.replaceIfCurrentIntent(controller.beginIntent(), createDevToneQueue(), lifetime.signal)).toBe(true)
+    lifetime.abort()
+    expect(replace).toHaveBeenCalledOnce()
+  })
+
   it('migrates without changing legacy data or migrating media URLs into the queue', () => {
     const oldItems = JSON.stringify([{ id: 'old', title: 'A track', segue: true, url: 'https://example.test/secret.mp3', identifier: 'old-id', date: '1977-05-08', venue: 'Venue', trackNum: 2 }])
     const oldMeta = JSON.stringify({ title: 'My old show' })

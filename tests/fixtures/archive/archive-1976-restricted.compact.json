@@ -1,0 +1,29 @@
+{
+  "metadata": {
+    "identifier": "gd1976-07-12.113813.ecm270.menke.flac16",
+    "title": "Grateful Dead Live at Orpheum Theater on 1976-07-12",
+    "date": "1976-07-12",
+    "collection": ["GratefulDead", "etree", "stream_only"],
+    "access-restricted-item": "true"
+  },
+  "files": [
+    {
+      "name": "gd1976-07-12.aud.menke-motb.0167.d1t01.flac",
+      "source": "original",
+      "format": "Flac",
+      "length": "456.36",
+      "title": "Music Never Stopped",
+      "track": "01",
+      "private": "true"
+    },
+    {
+      "name": "gd1976-07-12.aud.menke-motb.0167.d1t01.mp3",
+      "source": "derivative",
+      "format": "VBR MP3",
+      "length": "07:36",
+      "title": "Music Never Stopped",
+      "track": "01",
+      "original": "gd1976-07-12.aud.menke-motb.0167.d1t01.flac"
+    }
+  ]
+}

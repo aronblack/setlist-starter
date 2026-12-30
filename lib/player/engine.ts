@@ -4,22 +4,32 @@ import { DEFAULT_PLAYBACK_STATE, denyPlaybackSource, denyPlaybackSourcePolicy } 
 import type { PlaybackEvent, PlaybackMediaPort, PlaybackMediaSession, PlaybackQueueEntry, PlaybackSourcePolicy, PlaybackSourceResolver, PlaybackState } from './types'
 
 async function resolveWithCancellation(resolver: PlaybackSourceResolver, entry: PlaybackQueueEntry, signal: AbortSignal) {
+  const resolutionController = new AbortController()
   let abort: (() => void) | undefined
+  let timeout: ReturnType<typeof setTimeout> | undefined
   const cancelled = new Promise<never>((_resolve, reject) => {
-    abort = () => reject(new Error('Playback resolution cancelled'))
+    abort = () => {
+      resolutionController.abort()
+      reject(new Error('Playback resolution cancelled'))
+    }
     signal.addEventListener('abort', abort, { once: true })
     if (signal.aborted) abort()
+    timeout = setTimeout(() => {
+      resolutionController.abort()
+      reject(new Error('Playback resolution timed out'))
+    }, 10_000)
   })
   try {
     let resolution: ReturnType<PlaybackSourceResolver['resolve']>
     try {
-      resolution = resolver.resolve(entry, signal)
+      resolution = resolver.resolve(entry, resolutionController.signal)
     } catch (error) {
       resolution = Promise.reject(error)
     }
     return await Promise.race([resolution, cancelled])
   } finally {
     if (abort) signal.removeEventListener('abort', abort)
+    if (timeout !== undefined) clearTimeout(timeout)
   }
 }
 
@@ -196,6 +206,7 @@ export class PlaybackEngine {
     const controller = new AbortController()
     this.resolverController = controller
     this.commit({ ...this.state, status: 'loading', error: null })
+    let attemptingMediaPlay = false
     try {
       const resolved = this.resolvedSource ?? await resolveWithCancellation(this.resolver, entry, controller.signal)
       if (!this.isCurrent(generation, controller, entry.entryId)) return
@@ -211,18 +222,20 @@ export class PlaybackEngine {
       if (!this.isCurrent(generation, controller, entry.entryId)) return
       this.media.setVolume(this.state.volume)
       this.media.setMuted(this.state.muted)
+      attemptingMediaPlay = true
       await this.media.play()
       if (!this.isCurrent(generation, controller, entry.entryId)) {
         if (this.activeMediaSessionId === null) this.media.pause()
         return
       }
       this.commit({ ...this.state, status: 'playing', error: null })
-    } catch {
+    } catch (error) {
       if (!this.isCurrent(generation, controller, entry.entryId)) return
       this.clearResolvedSource()
       try { this.media.pause() } catch {}
       this.media.setSource(null)
-      this.commit({ ...this.state, status: 'error', error: 'Playback is unavailable' })
+      const blocked = attemptingMediaPlay && typeof error === 'object' && error !== null && 'name' in error && error.name === 'NotAllowedError'
+      this.commit({ ...this.state, status: 'error', error: blocked ? 'Playback was blocked. Press Play to retry.' : 'Playback is unavailable' })
     }
   }
 

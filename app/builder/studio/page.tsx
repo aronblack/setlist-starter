@@ -32,9 +32,13 @@ export default function StudioPage() {
   const rowRefs = useRef(new Map<string, HTMLLIElement>())
   const origin = useRef({})
   const dragging = useRef<string | null>(null)
+  const lifetime = useRef<AbortController | null>(null)
 
   useEffect(() => {
     let active = true
+    const mounted = new AbortController()
+    const lifetimeRef = lifetime
+    lifetimeRef.current = mounted
     const read = async () => {
       try {
         const locks = navigator.locks ?? null
@@ -63,6 +67,8 @@ export default function StudioPage() {
     window.addEventListener(DRAFT_CHANGED_EVENT, onDraftChanged)
     return () => {
       active = false
+      mounted.abort()
+      if (lifetimeRef.current === mounted) lifetimeRef.current = null
       window.removeEventListener('storage', onStorage)
       window.removeEventListener(DRAFT_CHANGED_EVENT, onDraftChanged)
     }
@@ -110,28 +116,32 @@ export default function StudioPage() {
   }
 
   const loadQueue = async () => {
-    if (blocked || pendingWritesRef.current || loadingQueueRef.current) return
+    const signal = lifetime.current?.signal
+    if (!signal || signal.aborted || blocked || pendingWritesRef.current || loadingQueueRef.current) return
+    const intent = controller.beginIntent()
     loadingQueueRef.current = true
     setLoadingQueue(true)
     try {
       const result = await withSynchronizedDraft(window.localStorage, navigator.locks ?? null, makeId, latest => {
         const queue = queueFromDraft(latest)
-        if (queue.length) controller.replace(queue)
-        return { latest, count: queue.length }
+        const loaded = queue.length > 0 && controller.replaceIfCurrentIntent(intent, queue, signal)
+        return { latest, count: queue.length, loaded }
       })
+      if (signal.aborted) return
       draftRef.current = result.latest
       setDraft(result.latest)
       if (document.activeElement !== titleRef.current) setTitle(result.latest.title)
       if (!result.count) setMessage('No identified tracks to load. Legacy entries must be re-added from a recording.')
+      else if (!result.loaded) setMessage('Player activity changed while loading. The player queue was not changed; try again.')
       else {
         const skipped = result.latest.items.length - result.count
         setMessage(`Loaded ${result.count} ${result.count === 1 ? 'track' : 'tracks'} into the player${skipped ? `; ${skipped} legacy entries excluded` : ''}. Playback authorization remains unchanged.`)
       }
     } catch {
-      setMessage('The player queue could not be loaded. Allow site storage and use a browser that supports Web Locks over HTTPS.')
+      if (!signal.aborted) setMessage('The player queue could not be loaded. Allow site storage and use a browser that supports Web Locks over HTTPS.')
     } finally {
       loadingQueueRef.current = false
-      setLoadingQueue(false)
+      if (!signal.aborted) setLoadingQueue(false)
     }
   }
 

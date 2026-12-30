@@ -1,0 +1,29 @@
+{
+  "metadata": {
+    "identifier": "gd1989-02-11.134776.sbd.miller.flac16",
+    "title": "Grateful Dead Live at Great Western LA Forum on 1989-02-11",
+    "date": "1989-02-11",
+    "collection": ["GratefulDead", "etree", "stream_only"],
+    "access-restricted-item": "true"
+  },
+  "files": [
+    {
+      "name": "01.flac",
+      "source": "original",
+      "format": "Flac",
+      "length": "58.76",
+      "title": "Tuning",
+      "track": "01",
+      "private": "true"
+    },
+    {
+      "name": "01.mp3",
+      "source": "derivative",
+      "format": "VBR MP3",
+      "length": "00:58",
+      "title": "Tuning",
+      "track": "01",
+      "original": "01.flac"
+    }
+  ]
+}

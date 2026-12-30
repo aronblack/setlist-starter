@@ -36,6 +36,9 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
   private listeners: ListenerBinding[] = []
   private disposed = false
   private pendingSeek: { generation: number, position: number } | null = null
+  private previousCurrentSource = ''
+  private previousAssignedSource = ''
+  private staleCurrentSource = ''
 
   constructor(
     audio: HTMLAudioElement,
@@ -57,6 +60,11 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
     this.detachListeners()
     this.sourceGeneration += 1
     this.pendingSeek = null
+    const currentSource = this.normalizeUrl(this.audio.currentSrc)
+    if (this.audio.currentSrc) this.previousCurrentSource = currentSource
+    if (this.sourceUrl) this.previousAssignedSource = this.normalizeUrl(this.sourceUrl)
+    this.staleCurrentSource = source && this.previousAssignedSource !== this.normalizeUrl(source.url) && this.previousCurrentSource !== this.normalizeUrl(source.url)
+      ? this.previousCurrentSource : ''
     this.session = source ? session ?? null : null
     this.sourceUrl = source?.url ?? null
 
@@ -143,10 +151,15 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
         }
 
         const currentSource = this.audio.currentSrc
-        if (currentSource && this.normalizeUrl(currentSource) !== sourceUrl) {
+        const archiveSource = sourceUrl.startsWith('https://archive.org/download/')
+        const normalizedCurrent = currentSource ? this.normalizeUrl(currentSource) : ''
+        if (this.staleCurrentSource && (!normalizedCurrent || normalizedCurrent === this.staleCurrentSource)) return
+        if (this.normalizeUrl(this.audio.src) !== sourceUrl ||
+          (normalizedCurrent && (archiveSource ? !this.isArchiveDeliveryUrl(normalizedCurrent) : normalizedCurrent !== sourceUrl))) {
           diagnose('native event ignored: source mismatch', { name })
           return
         }
+        if (normalizedCurrent && normalizedCurrent !== this.staleCurrentSource) this.staleCurrentSource = ''
 
         if (this.pendingSeek?.generation === sourceGeneration) {
           if (this.audio.readyState >= 1) {
@@ -197,7 +210,7 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
     if (name === 'playing') return { type: 'playing' }
     if (name === 'pause') return this.audio.ended || !this.audio.paused ? null : { type: 'paused' }
     if (name === 'ended') return this.audio.ended ? { type: 'ended' } : null
-    if (name === 'error') return { type: 'error', message: 'Audio playback failed' }
+    if (name === 'error') return this.audio.error ? { type: 'error', message: 'Audio playback failed' } : null
     return {
       type: 'time',
       positionSeconds: this.audio.currentTime,
@@ -223,6 +236,16 @@ export class HtmlAudioAdapter implements PlaybackMediaPort {
       return new URL(value, this.audio.ownerDocument?.baseURI).href
     } catch {
       return value
+    }
+  }
+
+  private isArchiveDeliveryUrl(value: string): boolean {
+    try {
+      const url = new URL(value)
+      return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+        (url.hostname === 'archive.org' || url.hostname.endsWith('.archive.org'))
+    } catch {
+      return false
     }
   }
 

@@ -17,17 +17,18 @@ import { ExpandedContent } from '../app/components/PersistentPlayer'
 afterEach(() => vi.unstubAllEnvs())
 
 describe('playback control visibility', () => {
-  it('disables playback for Archive entries while retaining queue navigation', () => {
+  it('allows an Archive playback attempt without claiming it is authorized', () => {
     const archive = { ...createDevToneQueue()[0], recordingId: 'archive-recording', trackId: `archive-sha256:${'a'.repeat(64)}` }
     store.state = { ...DEFAULT_PLAYBACK_STATE, queue: [archive], activeEntryId: archive.entryId, status: 'paused' }
     for (const mode of ['development', 'production']) {
       vi.stubEnv('NODE_ENV', mode)
       const markup = renderToStaticMarkup(<ExpandedContent close={() => {}} />)
-      expect(markup).toContain('aria-label="Play" disabled=""')
+      expect(markup).toContain('aria-label="Play"')
+      expect(markup).not.toContain('aria-label="Play" disabled=""')
       expect(markup).not.toContain('Restart track')
       expect(markup).toContain('aria-label="Next track"')
       expect(markup).toContain('aria-label="Previous track"')
-      expect(markup).toContain('Playback unavailable')
+      expect(markup).toContain('Paused')
     }
   })
 

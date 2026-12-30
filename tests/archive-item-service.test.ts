@@ -324,19 +324,30 @@ describe('getArchiveItem', () => {
     expect(JSON.stringify(result)).not.toMatch(/filename|format|playback|download|gd77-05-08s1t01/)
   })
 
-  it('redacts the soundboard fixture when item-level access restriction is set', async () => {
-    stubFetch(jsonResponse(soundboardCapture))
+  it('shows descriptions from the public metadata response for the stream-only soundboard fixture', async () => {
+    const fetchMock = stubFetch(jsonResponse(soundboardCapture))
     const result = await getArchiveItem(soundboardIdentifier)
 
-    expect(result).toEqual({
-      ok: true,
-      recording: {
-        identifier: soundboardIdentifier,
-        itemUrl: `https://archive.org/details/${soundboardIdentifier}`
-      },
-      availability: 'restricted',
-      tracks: []
-    })
+    expect(result).toMatchObject({ ok: true, recording: { identifier: soundboardIdentifier }, availability: 'stream_only' })
+    if (!result.ok) throw new Error('Expected recording')
+    expect(result.tracks).toHaveLength(3)
+    expect(result.tracks[0].title).toBe('Cream Puff War')
+    expect(JSON.stringify(result.tracks)).not.toMatch(/\.shn|\.mp3|\.ogg/i)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { private: true },
+    { 'access-restricted': false },
+    { stream_only: false },
+    { downloadable: true },
+    { is_dark: true }
+  ])('does not expose restricted descriptions with additional access evidence %j', async evidence => {
+    stubFetch(jsonResponse({ ...soundboardCapture, metadata: { ...soundboardCapture.metadata, ...evidence } }))
+    const result = await getArchiveItem(soundboardIdentifier)
+    expect(result).toMatchObject({ ok: true, tracks: [] })
+    if (!result.ok) throw new Error('Expected recording')
+    expect(result.recording.title).toBeUndefined()
   })
 
   it.each([

@@ -1,0 +1,35 @@
+{
+  "metadata": {
+    "identifier": "gd1988-03-16.141645.fob.cmc4-mk4.weber-small.mattes.miller.clugston.flac1644",
+    "date": "1988-03-16",
+    "mediatype": "etree",
+    "collection": ["GratefulDead", "etree"],
+    "subject": "Audience;FOB;Ted Mattes;Scott Clugston;Charlie Miller;Sean Weber-Small"
+  },
+  "files": [
+    {
+      "name": "Gd88-03-16T05Candyman.flac",
+      "source": "original",
+      "format": "Flac",
+      "title": "gd88-03-16 t05 Candyman",
+      "track": "05",
+      "length": "489.43"
+    },
+    {
+      "name": "Gd88-03-16T05Candyman.mp3",
+      "source": "derivative",
+      "format": "VBR MP3",
+      "title": "gd88-03-16 t05 Candyman",
+      "track": "05",
+      "length": "08:09",
+      "original": "Gd88-03-16T05Candyman.flac"
+    },
+    {
+      "name": "Gd88-03-16T05Candyman.ogg",
+      "source": "derivative",
+      "format": "Ogg Vorbis",
+      "length": "489.43",
+      "original": "Gd88-03-16T05Candyman.flac"
+    }
+  ]
+}

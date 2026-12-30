@@ -6,6 +6,7 @@ import {
   type ArchiveItemTrack
 } from '@/lib/archive/item-service'
 import AddStudioTrack from '@/app/components/AddStudioTrack'
+import ArchivePlaybackActions from '@/app/components/ArchivePlaybackActions'
 import { archiveTrackForDraft } from '@/lib/builder/archive-track'
 import {
   ArchiveLink,
@@ -109,6 +110,15 @@ function formatDuration(seconds: number | null) {
   return `${minutes}:${String(remainder).padStart(2, '0')}`
 }
 
+function displayTrackTitle(title: string | null): string | null {
+  if (!title) return title
+  const cleaned = title
+    .replace(/^gd\d{2,4}-\d{2}-\d{2}\s+t\d{1,3}\s+/i, '')
+    .replace(/^(?:track\s*)?\d{1,3}\s*[-.]\s+/i, '')
+    .trim()
+  return cleaned || title
+}
+
 interface TrackGroup {
   discNumber: number | null
   entries: { track: ArchiveItemTrack; index: number }[]
@@ -204,7 +214,8 @@ export default async function ShowPage({
     )
   }
 
-  const trackGroups = groupTracksByDisc(tracks)
+  const displayTracks = tracks.map(track => ({ ...track, title: displayTrackTitle(track.title) }))
+  const trackGroups = groupTracksByDisc(displayTracks)
 
   return (
     <ShowShell>
@@ -226,6 +237,7 @@ export default async function ShowPage({
             <StateEyebrow>Recording contents</StateEyebrow>
             <h2 id="track-heading">Track listing</h2>
           </div>
+          {displayTracks.length > 0 && <ArchivePlaybackActions recording={recording} tracks={displayTracks} all />}
         </header>
         <AvailabilityNote role="status">
           <strong>{availabilityHeading(availability)}</strong>
@@ -245,6 +257,7 @@ export default async function ShowPage({
                       <TrackOrder>{String(index + 1).padStart(2, '0')}</TrackOrder>
                       <TrackTitle>{track.title ?? 'Title not listed'}</TrackTitle>
                       {duration && <TrackDuration>{duration}</TrackDuration>}
+                      <ArchivePlaybackActions recording={recording} tracks={[track]} />
                       {track.id ? <AddStudioTrack track={archiveTrackForDraft(recording, track)} title={track.title ?? 'Untitled track'} /> : <TrackUnavailable>Not available to add</TrackUnavailable>}
                     </TrackListItem>
                   )

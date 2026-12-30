@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { descriptiveTrackIdentity } from '../lib/archive/item-service'
 import { normalizeArchiveRecording } from '../lib/archive/normalize'
-import { consultArchivePlayback, parseConsultationIdentity } from '../lib/archive/playback-consultation'
+import { parseConsultationIdentity } from '../lib/archive/playback-consultation'
 import type { ArchiveMetadataResponse } from '../lib/archive/types'
+import cornellCapture from './fixtures/archive/archive-cornell.compact.json'
 
 const recordingId = 'synthetic-recording'
 const original = { name: 'synthetic.mp3', source: 'original', private: 'false', title: 'Synthetic' }
@@ -20,63 +21,13 @@ function makeRequest(body: unknown, headers: Record<string, string> = { 'content
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
 
-describe('server-only playback consultation', () => {
-  it.each([undefined, 'disabled', 'invalid', 'INSPECT'])('does not fetch in mode %s', async mode => {
-    const getMetadata = vi.fn<(identifier: string, signal?: AbortSignal) => Promise<ArchiveMetadataResponse>>().mockResolvedValue(fixture)
-    expect(await consultArchivePlayback(identity, { mode, getMetadata })).toEqual({ authorization: 'deny', inspection: 'unavailable' })
-    expect(getMetadata).not.toHaveBeenCalled()
-  })
-
-  it('matches the existing opaque identity but never grants the technical candidate', async () => {
-    const getMetadata = vi.fn<(identifier: string, signal?: AbortSignal) => Promise<ArchiveMetadataResponse>>().mockResolvedValue(fixture)
-    expect(await consultArchivePlayback(identity, { mode: 'inspect', getMetadata })).toEqual({ authorization: 'deny', inspection: 'candidate' })
-    expect(getMetadata).toHaveBeenCalledOnce()
-    expect(getMetadata.mock.calls[0][0]).toBe(recordingId)
-    const wrongIdentity = { ...identity, trackId: `archive-sha256:${'0'.repeat(64)}` }
-    expect(await consultArchivePlayback(wrongIdentity, { mode: 'inspect', getMetadata })).toEqual({ authorization: 'deny', inspection: 'unavailable' })
-  })
-
-  it.each([
-    { ...fixture, metadata: { ...fixture.metadata, identifier: 'different' } },
-    { ...fixture, metadata: { ...fixture.metadata, private: true } },
-    { ...fixture, metadata: { ...fixture.metadata, access: 'invalid' } },
-    { ...fixture, metadata: { ...fixture.metadata, collection: ['stream_only'] } },
-    { ...fixture, private: true },
-    { ...fixture, metadata: { ...fixture.metadata, unknown_restriction: true } },
-    { ...fixture, files: [original, original] },
-    { ...fixture, files: [{ ...original, private: 'true' }] },
-    { ...fixture, files: [{ ...original, private: 'unexpected' }] },
-    { ...fixture, files: [{ ...original, access: 'private' }] },
-    { ...fixture, files: [{ ...original, source: 'derivative', original: 'private.flac' }] },
-    { ...fixture, files: [original, { name: 'private.flac', source: 'original', private: 'true' }] },
-    { ...fixture, files: [{ ...original, name: '../unsafe.mp3' }] },
-    { ...fixture, files: [{ source: 'original' }] },
-    { ...fixture, files: Array.from({ length: 501 }, (_, index) => ({ name: `file-${index}.mp3` })) }
-  ])('does not classify malformed, duplicate, or private metadata as a candidate', async payload => {
-    const result = await consultArchivePlayback(identity, { mode: 'inspect', getMetadata: async () => payload })
-    expect(result.authorization).toBe('deny')
-    expect(result.inspection).not.toBe('candidate')
-    expect(JSON.stringify(result)).not.toMatch(/\.mp3|\.flac|https?:/)
-  })
-
-  it('does not infer lineage for a matched derivative', async () => {
-    const payload = { ...fixture, files: [
-      { name: 'private.flac', source: 'original', private: 'true' },
-      { name: 'public.mp3', source: 'derivative', original: 'private.flac', private: 'false' }
-    ] }
-    const normalized = normalizeArchiveRecording(recordingId, payload)
-    const derivativeIdentity = { recordingId, trackId: descriptiveTrackIdentity(normalized.tracks[0].id) }
-    expect(await consultArchivePlayback(derivativeIdentity, { mode: 'inspect', getMetadata: async () => payload }))
-      .toEqual({ authorization: 'deny', inspection: 'indeterminate' })
-  })
-
-  it('sanitizes upstream failures and rejects extra or malformed identities', async () => {
-    expect(await consultArchivePlayback(identity, { mode: 'inspect', getMetadata: async () => { throw new Error('https://secret.test/private.mp3') } }))
-      .toEqual({ authorization: 'deny', inspection: 'unavailable' })
+describe('server-only playback identity validation', () => {
+  it('rejects extra or malformed identities', () => {
     for (const value of [null, [], { ...identity, url: 'https://secret.test' }, { ...identity, recordingId: '../private' }, { ...identity, trackId: 'private.mp3' }]) {
       expect(parseConsultationIdentity(value)).toBeNull()
     }
@@ -91,24 +42,92 @@ describe('POST playback consultation', () => {
     post = (await import('../app/api/playback/consult/route')).POST
   })
 
-  it('defaults to no fetch and only returns generic denial', async () => {
-    vi.stubEnv('ARCHIVE_PLAYBACK_CONSULTATION_MODE', '')
-    const fetchMock = vi.fn()
+  it('returns generic denial for an original without an eligible derivative', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(fixture), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     const response = await post(makeRequest(identity))
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(await response.json()).toEqual({ authorization: 'deny', availability: 'unavailable' })
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledOnce()
   })
 
-  it('does not inspect on the public endpoint even when inspect is configured', async () => {
-    vi.stubEnv('ARCHIVE_PLAYBACK_CONSULTATION_MODE', 'inspect')
-    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(fixture), { status: 200 }))
+  it('returns a source for an explicitly public derivative with permitted item access', async () => {
+    const payload = {
+      metadata: { identifier: recordingId, collection: ['GratefulDead'], access: 'public', 'access-restricted-item': false },
+      files: [
+        { name: 'private.flac', source: 'original', private: 'true' },
+        { name: 'public.mp3', source: 'derivative', original: 'private.flac', private: 'false' }
+      ]
+    }
+    const derivativeId = descriptiveTrackIdentity(normalizeArchiveRecording(recordingId, payload).tracks[0].id)
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(payload), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
-    const response = await post(makeRequest(identity))
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(await response.json()).toEqual({ authorization: 'deny', availability: 'unavailable' })
+    const response = await post(makeRequest({ recordingId, trackId: derivativeId }))
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(await response.json()).toEqual({ authorization: 'allow', source: { url: 'https://archive.org/download/synthetic-recording/public.mp3' } })
+  })
+
+  it('resolves a Cornell streaming derivative using the unmodified captured metadata', async () => {
+    const payload = cornellCapture as ArchiveMetadataResponse
+    const identifier = payload.metadata!.identifier as string
+    const track = normalizeArchiveRecording(identifier, payload).tracks[0]
+    const id = descriptiveTrackIdentity(track.id)
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(payload)))
+    const response = await post(makeRequest({ recordingId: identifier, trackId: id }))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      authorization: 'allow',
+      source: { url: `https://archive.org/download/${identifier}/${encodeURIComponent(track.selectedFilename!)}` }
+    })
+  })
+
+  it.each([
+    { stream_only: false, 'stream-only': true },
+    { stream_only: true, 'stream-only': false }
+  ])('denies contradictory item evidence at the route %j', async evidence => {
+    const payload = {
+      metadata: { identifier: recordingId, collection: ['GratefulDead'], access: 'stream_only', 'access-restricted-item': false, ...evidence },
+      files: [
+        { name: 'private.flac', source: 'original', private: 'true' },
+        { name: 'public.mp3', source: 'derivative', original: 'private.flac', private: 'false' }
+      ]
+    }
+    const id = descriptiveTrackIdentity(normalizeArchiveRecording(recordingId, payload).tracks[0].id)
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(payload)))
+    expect(await (await post(makeRequest({ recordingId, trackId: id }))).json())
+      .toEqual({ authorization: 'deny', availability: 'unavailable' })
+  })
+
+  it('allows a single evidenced stream-only flag at the route', async () => {
+    const payload = {
+      metadata: { identifier: recordingId, collection: ['GratefulDead', 'stream_only'], stream_only: true, 'access-restricted-item': false },
+      files: [
+        { name: 'private.flac', source: 'original', private: 'true' },
+        { name: 'public.mp3', source: 'derivative', original: 'private.flac', private: 'false' }
+      ]
+    }
+    const id = descriptiveTrackIdentity(normalizeArchiveRecording(recordingId, payload).tracks[0].id)
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(payload)))
+    expect(await (await post(makeRequest({ recordingId, trackId: id }))).json())
+      .toEqual({ authorization: 'allow', source: { url: 'https://archive.org/download/synthetic-recording/public.mp3' } })
+  })
+
+  it.each([
+    { stream_only: false, 'stream-only': true },
+    { stream_only: true, 'stream-only': false }
+  ])('denies contradictory file evidence at the route %j', async evidence => {
+    const payload = {
+      metadata: { identifier: recordingId, collection: ['GratefulDead'], access: 'stream_only', 'access-restricted-item': false },
+      files: [
+        { name: 'private.flac', source: 'original', private: 'true' },
+        { name: 'public.mp3', source: 'derivative', original: 'private.flac', private: 'false', ...evidence }
+      ]
+    }
+    const id = descriptiveTrackIdentity(normalizeArchiveRecording(recordingId, payload).tracks[0].id)
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(payload)))
+    expect(await (await post(makeRequest({ recordingId, trackId: id }))).json())
+      .toEqual({ authorization: 'deny', availability: 'unavailable' })
   })
 
   it('rejects invalid requests and oversized streamed bodies before fetching', async () => {
@@ -173,19 +192,41 @@ describe('POST playback consultation', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('does not contact an upstream that could return private error details', async () => {
+  it('does not disclose private upstream error details', async () => {
     vi.stubEnv('ARCHIVE_PLAYBACK_CONSULTATION_MODE', 'inspect')
     const fetchMock = vi.fn(async () => new Response('private https://secret.test/file.mp3', { status: 403 }))
     vi.stubGlobal('fetch', fetchMock)
     const response = await post(makeRequest(identity))
-    expect(response.status).toBe(200)
+    expect(response.status).toBe(503)
     expect(await response.json()).toEqual({ authorization: 'deny', availability: 'unavailable' })
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledOnce()
   })
 
   it('bounds requests per process without trusting client headers', async () => {
-    vi.stubEnv('ARCHIVE_PLAYBACK_CONSULTATION_MODE', '')
-    for (let count = 0; count < 20; count += 1) expect((await post(makeRequest(identity))).status).toBe(200)
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response(JSON.stringify(fixture), { status: 200 })))
+    for (let count = 0; count < 120; count += 1) expect((await post(makeRequest(identity))).status).toBe(200)
     expect((await post(makeRequest(identity, { 'content-type': 'application/json', 'x-forwarded-for': '1.2.3.4' }))).status).toBe(429)
+  })
+
+  it('fails closed in production when distributed protection is unavailable or limited', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    const { playbackGuard } = await import('../lib/kv')
+    const acquire = vi.spyOn(playbackGuard, 'acquire').mockResolvedValueOnce('unavailable').mockResolvedValueOnce('limited')
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    expect((await post(makeRequest(identity))).status).toBe(503)
+    expect((await post(makeRequest(identity))).status).toBe(429)
+    expect(acquire).toHaveBeenCalledTimes(2)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('releases the production lease after a protected request', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    const { playbackGuard } = await import('../lib/kv')
+    vi.spyOn(playbackGuard, 'acquire').mockResolvedValue('allowed')
+    const release = vi.spyOn(playbackGuard, 'release').mockResolvedValue()
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(fixture)))
+    expect((await post(makeRequest(identity))).status).toBe(200)
+    expect(release).toHaveBeenCalledOnce()
   })
 })

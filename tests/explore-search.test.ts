@@ -3,6 +3,7 @@ import {
   appendUniqueRecordings,
   buildExploreSearchUrl,
   getExploreItemTitle,
+  getExploreRecordingHref,
   getSafeSearchError,
   isExploreSearchPayload,
   normalizeExploreFilters,
@@ -92,6 +93,15 @@ describe('Explore search helpers', () => {
 
   it('falls back to the recording identifier when title metadata is missing', () => {
     expect(getExploreItemTitle(recording('archive-id', null))).toBe('archive-id')
+  })
+
+  it('uses the canonical calendar date and matching year for recording links', () => {
+    expect(getExploreRecordingHref({ ...recording('archive-id'), date: '1977-05-08T00:00:00Z', year: '1978' }))
+      .toBe('/shows/1977/1977-05-08/archive-id')
+    expect(getExploreRecordingHref({ ...recording('archive-id'), date: '1977-05-08' }))
+      .toBe('/shows/1977/1977-05-08/archive-id')
+    expect(getExploreRecordingHref({ ...recording('archive-id'), date: '1977-02-29', year: '1977' }))
+      .toBe('/shows/1977/unknown/archive-id')
   })
 
   it('uses only bounded, schema-valid API error messages', () => {

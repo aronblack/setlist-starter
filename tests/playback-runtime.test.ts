@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createPlaybackSelection, PlaybackController } from '../lib/player/controller'
+import { beginArchivePlaybackAction, cancelArchivePlaybackAction, eligibleArchiveEntries, finishArchivePlaybackAction } from '../lib/player/archive-queue'
 import { PlaybackEngine } from '../lib/player/engine'
 import { HtmlAudioAdapter } from '../lib/player/html-audio-adapter'
 import { createDevToneQueue, createDevToneSources } from '../lib/player/dev-tones'
@@ -16,6 +17,7 @@ class FakeAudio {
   muted = false
   paused = true
   ended = false
+  error: { code: number } | null = null
   loadCalls = 0
   playCalls = 0
   playResult: Promise<void> = Promise.resolve()
@@ -86,7 +88,372 @@ function noopMedia(): PlaybackMediaPort {
   }
 }
 
+describe('playback intent', () => {
+  it.each(['seek', 'add', 'reorder', 'remove-other'] as const)
+    ('cancels owned pending playback on cleanup after %s', async interaction => {
+      const controller = new PlaybackController()
+      const media = noopMedia()
+      const play = vi.spyOn(media, 'play')
+      let finish!: (source: PlaybackSource) => void
+      let resolutionSignal: AbortSignal | undefined
+      const engine = new PlaybackEngine({ media, onStateChange: controller.setSnapshot,
+        resolver: { resolve: (_entry, signal) => { resolutionSignal = signal; return new Promise(resolve => { finish = resolve }) } },
+        sourcePolicy: { isAuthorized: url => url.origin === 'https://app.test' } })
+      controller.attach(engine)
+      controller.replace([entry('first'), entry('other')])
+      const playing = controller.play()
+      const request = new AbortController()
+      const owned = { request, version: controller.currentIntent() }
+      if (interaction === 'seek') controller.seek(1)
+      if (interaction === 'add') controller.add([entry('added')])
+      if (interaction === 'reorder') controller.reorder(['other', 'first'])
+      if (interaction === 'remove-other') controller.remove('other')
+      cancelArchivePlaybackAction(controller, request, owned)
+      expect(resolutionSignal?.aborted).toBe(true)
+      finish({ url: 'https://app.test/first' })
+      await playing
+      expect(play).not.toHaveBeenCalled()
+      expect(controller.getSnapshot().status).toBe('paused')
+      engine.dispose()
+    })
+
+  it.each(['cancelled', 'denied'] as const)
+    ('cancels the previous owned engine play before a successor is %s', async outcome => {
+      const controller = new PlaybackController()
+      const media = noopMedia()
+      const play = vi.spyOn(media, 'play')
+      let finish!: (source: PlaybackSource) => void
+      let resolutionSignal: AbortSignal | undefined
+      const engine = new PlaybackEngine({ media, onStateChange: controller.setSnapshot,
+        resolver: { resolve: (_entry, signal) => { resolutionSignal = signal; return new Promise(resolve => { finish = resolve }) } },
+        sourcePolicy: { isAuthorized: url => url.origin === 'https://app.test' } })
+      controller.attach(engine)
+      const firstRequest = new AbortController()
+      let owned: { request: AbortController; version: number } | null = null
+      beginArchivePlaybackAction(controller, firstRequest, () => owned)
+      controller.replace([entry('first')])
+      const firstPlay = controller.play()
+      owned = { request: firstRequest, version: controller.currentIntent() }
+      controller.seek(1)
+      const secondRequest = new AbortController()
+      beginArchivePlaybackAction(controller, secondRequest, () => null)
+      expect(firstRequest.signal.aborted).toBe(true)
+      expect(resolutionSignal?.aborted).toBe(true)
+      if (outcome === 'cancelled') cancelArchivePlaybackAction(controller, secondRequest, null)
+      else {
+        const checked = await eligibleArchiveEntries(
+          { identifier: 'recording-1', itemUrl: null },
+          [{ id: undefined, title: 'Second', discNumber: null, trackNumber: null, durationSeconds: null, order: 1 }],
+          secondRequest.signal,
+          () => 'second'
+        )
+        expect(checked.entries).toHaveLength(0)
+      }
+      finishArchivePlaybackAction(controller, firstRequest)
+      finish({ url: 'https://app.test/first' })
+      await firstPlay
+      expect(play).not.toHaveBeenCalled()
+      expect(controller.getSnapshot().status).toBe('paused')
+      finishArchivePlaybackAction(controller, secondRequest)
+      engine.dispose()
+    })
+
+  it('does not cancel a newer pending selection during detail-action handoff', async () => {
+    const controller = new PlaybackController()
+    const media = noopMedia()
+    const pause = vi.spyOn(media, 'pause')
+    const engine = new PlaybackEngine({ media, onStateChange: controller.setSnapshot,
+      resolver: { resolve: () => new Promise<PlaybackSource>(() => {}) } })
+    controller.attach(engine)
+    const firstRequest = new AbortController()
+    let owned: { request: AbortController; version: number } | null = null
+    beginArchivePlaybackAction(controller, firstRequest, () => owned)
+    controller.replace([entry('first'), entry('new')])
+    const firstPlay = controller.play()
+    owned = { request: firstRequest, version: controller.currentIntent() }
+    controller.add([entry('other')])
+    controller.select('new')
+    const newPlay = controller.play()
+    const calls = pause.mock.calls.length
+    const secondRequest = new AbortController()
+    beginArchivePlaybackAction(controller, secondRequest, () => null)
+    cancelArchivePlaybackAction(controller, secondRequest, null)
+    await firstPlay
+    expect(pause).toHaveBeenCalledTimes(calls)
+    expect(controller.getSnapshot()).toMatchObject({ activeEntryId: 'new', status: 'loading' })
+    finishArchivePlaybackAction(controller, firstRequest)
+    finishArchivePlaybackAction(controller, secondRequest)
+    controller.pause()
+    await newPlay
+    engine.dispose()
+  })
+
+  it('cancels the owned pending play after volume and mute changes', async () => {
+    const controller = new PlaybackController()
+    const engine = new PlaybackEngine({ media: noopMedia(), resolver: { resolve: () => new Promise<PlaybackSource>(() => {}) }, onStateChange: controller.setSnapshot })
+    controller.attach(engine)
+    controller.replace([entry('first')])
+    const playing = controller.play()
+    const request = new AbortController()
+    const owned = { request, version: controller.currentIntent() }
+    controller.setVolume(0.3)
+    controller.setMuted(true)
+    cancelArchivePlaybackAction(controller, request, owned)
+    await playing
+    expect(request.signal.aborted).toBe(true)
+    expect(controller.getSnapshot()).toMatchObject({ status: 'paused', volume: 0.3, muted: true })
+    engine.dispose()
+  })
+
+  it('aborts preflight on cleanup without touching unrelated playback', async () => {
+    const controller = new PlaybackController()
+    const media = noopMedia()
+    const pause = vi.spyOn(media, 'pause')
+    const engine = new PlaybackEngine({ media, onStateChange: controller.setSnapshot,
+      resolver: { resolve: async () => ({ url: 'https://app.test/track' }) },
+      sourcePolicy: { isAuthorized: url => url.origin === 'https://app.test' } })
+    controller.attach(engine)
+    controller.replace([entry('new')])
+    await controller.play()
+    const request = new AbortController()
+    const calls = pause.mock.calls.length
+    cancelArchivePlaybackAction(controller, request, null)
+    expect(request.signal.aborted).toBe(true)
+    expect(pause).toHaveBeenCalledTimes(calls)
+    expect(controller.getSnapshot().status).toBe('playing')
+    engine.dispose()
+  })
+
+  it('does not stop playback that began and then buffered before cleanup', async () => {
+    const controller = new PlaybackController()
+    let finish!: () => void
+    let started!: () => void
+    const mediaStarted = new Promise<void>(resolve => { started = resolve })
+    const media = { ...noopMedia(), play: () => { started(); return new Promise<void>(resolve => { finish = resolve }) } }
+    const pause = vi.spyOn(media, 'pause')
+    const engine = new PlaybackEngine({ media, onStateChange: controller.setSnapshot,
+      resolver: { resolve: async () => ({ url: 'https://app.test/track' }) },
+      sourcePolicy: { isAuthorized: url => url.origin === 'https://app.test' } })
+    controller.attach(engine)
+    controller.replace([entry('first')])
+    const playing = controller.play()
+    const request = new AbortController()
+    const owned = { request, version: controller.currentIntent() }
+    await mediaStarted
+    const session = engine.getMediaSessionId()!
+    await engine.handleMediaEvent({ type: 'playing' }, 'first', session)
+    await engine.handleMediaEvent({ type: 'waiting' }, 'first', session)
+    const calls = pause.mock.calls.length
+    cancelArchivePlaybackAction(controller, request, owned)
+    expect(pause).toHaveBeenCalledTimes(calls)
+    expect(controller.getSnapshot().status).toBe('buffering')
+    finish()
+    await playing
+    expect(controller.getSnapshot().status).toBe('playing')
+    engine.dispose()
+  })
+
+  it('preserves already-started playback across queue edits, cleanup, and a new detail action', async () => {
+    const controller = new PlaybackController()
+    let finish!: () => void
+    let started!: () => void
+    const mediaStarted = new Promise<void>(resolve => { started = resolve })
+    const media = { ...noopMedia(), play: () => { started(); return new Promise<void>(resolve => { finish = resolve }) } }
+    const pause = vi.spyOn(media, 'pause')
+    const engine = new PlaybackEngine({ media, onStateChange: controller.setSnapshot,
+      resolver: { resolve: async () => ({ url: 'https://app.test/track' }) },
+      sourcePolicy: { isAuthorized: url => url.origin === 'https://app.test' } })
+    controller.attach(engine)
+    const request = new AbortController()
+    let owned: { request: AbortController; version: number } | null = null
+    beginArchivePlaybackAction(controller, request, () => owned)
+    controller.replace([entry('first'), entry('other')])
+    const playing = controller.play()
+    owned = { request, version: controller.currentIntent() }
+    await mediaStarted
+    await engine.handleMediaEvent({ type: 'playing' }, 'first', engine.getMediaSessionId()!)
+    controller.seek(1)
+    controller.add([entry('added')])
+    controller.reorder(['other', 'first', 'added'])
+    await engine.handleMediaEvent({ type: 'waiting' }, 'first', engine.getMediaSessionId()!)
+    const calls = pause.mock.calls.length
+    const nextRequest = new AbortController()
+    beginArchivePlaybackAction(controller, nextRequest, () => null)
+    cancelArchivePlaybackAction(controller, request, owned)
+    expect(pause).toHaveBeenCalledTimes(calls)
+    expect(controller.getSnapshot().status).toBe('buffering')
+    finish()
+    await playing
+    expect(controller.getSnapshot().status).toBe('playing')
+    finishArchivePlaybackAction(controller, request)
+    finishArchivePlaybackAction(controller, nextRequest)
+    engine.dispose()
+  })
+
+  it('cleanup of an old pending action does not stop a newer selection', async () => {
+    const controller = new PlaybackController()
+    const media = noopMedia()
+    const pause = vi.spyOn(media, 'pause')
+    const engine = new PlaybackEngine({ media, onStateChange: controller.setSnapshot,
+      resolver: { resolve: () => new Promise<PlaybackSource>(() => {}) },
+      sourcePolicy: { isAuthorized: url => url.origin === 'https://app.test' } })
+    controller.attach(engine)
+    controller.replace([entry('first'), entry('new')])
+    const oldPlay = controller.play()
+    const request = new AbortController()
+    const owned = { request, version: controller.currentIntent() }
+    controller.select('new')
+    const newPlay = controller.play()
+    const calls = pause.mock.calls.length
+    cancelArchivePlaybackAction(controller, request, owned)
+    await oldPlay
+    expect(pause).toHaveBeenCalledTimes(calls)
+    expect(controller.getSnapshot()).toMatchObject({ activeEntryId: 'new', status: 'loading' })
+    controller.pause()
+    await newPlay
+    engine.dispose()
+  })
+
+  it('cancels its own pending playback without pausing a newer action', async () => {
+    const controller = new PlaybackController()
+    const media = noopMedia()
+    const pause = vi.spyOn(media, 'pause')
+    const pending = new Promise<PlaybackSource>(() => {})
+    const engine = new PlaybackEngine({ media, resolver: { resolve: () => pending }, onStateChange: controller.setSnapshot })
+    controller.attach(engine)
+    controller.replace([entry('first')])
+    const playing = controller.play()
+    const intent = controller.currentIntent()
+    controller.pausePendingIntent(intent)
+    await playing
+    expect(controller.getSnapshot().status).toBe('paused')
+    const calls = pause.mock.calls.length
+    controller.replace([entry('second')])
+    const afterReplace = pause.mock.calls.length
+    controller.pausePendingIntent(intent)
+    expect(pause).toHaveBeenCalledTimes(afterReplace)
+    expect(afterReplace).toBeGreaterThan(calls)
+    engine.dispose()
+  })
+
+  it('does not cancel newer playback when an old detail action is still pending', async () => {
+    const controller = new PlaybackController()
+    const media = noopMedia()
+    const pending = new Promise<PlaybackSource>(() => {})
+    const engine = new PlaybackEngine({ media, onStateChange: controller.setSnapshot,
+      resolver: { resolve: item => item.entryId === 'first' ? pending : Promise.resolve({ url: 'https://app.test/second' }) },
+      sourcePolicy: { isAuthorized: url => url.origin === 'https://app.test' } })
+    controller.attach(engine)
+    controller.replace([entry('first')])
+    const oldPlay = controller.play()
+    const oldIntent = controller.currentIntent()
+    controller.replace([entry('second')])
+    await controller.play()
+    controller.pausePendingIntent(oldIntent)
+    await oldPlay
+    expect(controller.getSnapshot()).toMatchObject({ activeEntryId: 'second', status: 'playing' })
+    engine.dispose()
+  })
+
+  it('invalidates pending actions for newer transport, queue, and recording intents but not polling', () => {
+    const controller = new PlaybackController()
+    const actions = [
+      () => controller.pause(),
+      () => controller.select('other'),
+      () => controller.replace([]),
+      () => controller.add([]),
+      () => controller.seek(1),
+      () => controller.reorder([]),
+      () => controller.beginIntent()
+    ]
+    for (const action of actions) {
+      const intent = controller.beginIntent()
+      controller.getSnapshot()
+      expect(controller.isCurrentIntent(intent)).toBe(true)
+      controller.setVolume(0.5)
+      controller.setMuted(true)
+      expect(controller.isCurrentIntent(intent)).toBe(true)
+      action()
+      expect(controller.isCurrentIntent(intent)).toBe(false)
+    }
+  })
+
+  it('does not commit an older recording after a newer action', async () => {
+    for (const action of ['pause', 'select', 'replace', 'other-recording'] as const) {
+      const controller = new PlaybackController()
+      const replace = vi.spyOn(controller, 'replace')
+      const intent = controller.beginIntent()
+      let finish!: () => void
+      const preflight = new Promise<void>(resolve => { finish = resolve }).then(() => {
+        if (controller.isCurrentIntent(intent)) controller.replace([entry('old-recording')])
+      })
+      if (action === 'pause') controller.pause()
+      if (action === 'select') controller.select('new-track')
+      if (action === 'replace') controller.replace([entry('new-queue')])
+      if (action === 'other-recording') controller.beginIntent()
+      const callsBeforeFinish = replace.mock.calls.length
+      finish()
+      await preflight
+      expect(replace).toHaveBeenCalledTimes(callsBeforeFinish)
+    }
+  })
+})
+
 describe('HTML audio adapter', () => {
+  it('forwards Archive redirect events without weakening the assigned-source or session guards', () => {
+    const audio = new FakeAudio()
+    const events: string[] = []
+    const adapter = new HtmlAudioAdapter(audio as unknown as HTMLAudioElement, event => { events.push(event.type) })
+    adapter.setSource({ url: 'https://archive.org/download/recording/track.mp3' }, { entryId: 'entry', sessionId: 1 })
+    audio.currentSrc = 'https://dn720308.ca.archive.org/track.mp3'
+    audio.emit('playing')
+    audio.currentTime = 1
+    audio.emit('timeupdate')
+    audio.ended = true
+    audio.emit('ended')
+    expect(events).toEqual(['playing', 'time', 'ended'])
+    audio.src = 'https://elsewhere.test/track.mp3'
+    audio.emit('error')
+    expect(events).toEqual(['playing', 'time', 'ended'])
+    adapter.dispose()
+  })
+  it('ignores a prior Archive source and an error without a current media error', () => {
+    const audio = new FakeAudio()
+    const events: string[] = []
+    const adapter = new HtmlAudioAdapter(audio as unknown as HTMLAudioElement, event => { events.push(event.type) })
+    adapter.setSource({ url: 'https://archive.org/download/recording/a.mp3' }, { entryId: 'a', sessionId: 1 })
+    audio.currentSrc = 'https://ia800123.us.archive.org/a.mp3'
+    adapter.setSource({ url: 'https://archive.org/download/recording/b.mp3' }, { entryId: 'b', sessionId: 2 })
+    audio.currentSrc = 'https://ia800123.us.archive.org/a.mp3'
+    audio.error = { code: 4 }
+    audio.emit('error')
+    audio.currentSrc = ''
+    audio.emit('error')
+    audio.currentSrc = 'https://ia800123.us.archive.org/b.mp3'
+    audio.error = null
+    audio.emit('error')
+    audio.currentSrc = 'https://evil.test/b.mp3'
+    audio.emit('playing')
+    audio.currentSrc = 'https://ia800123.us.archive.org/b.mp3'
+    audio.emit('playing')
+    audio.error = { code: 4 }
+    audio.emit('error')
+    expect(events).toEqual(['playing', 'error'])
+    adapter.dispose()
+  })
+  it('accepts a known Archive redirect when rebinding the same assigned URL', () => {
+    const audio = new FakeAudio()
+    const events: string[] = []
+    const adapter = new HtmlAudioAdapter(audio as unknown as HTMLAudioElement, event => { events.push(event.type) })
+    const source = { url: 'https://archive.org/download/recording/a.mp3' }
+    adapter.setSource(source, { entryId: 'first', sessionId: 1 })
+    audio.currentSrc = 'https://ia800123.us.archive.org/a.mp3'
+    adapter.setSource(source, { entryId: 'second', sessionId: 2 })
+    audio.currentSrc = 'https://ia800123.us.archive.org/a.mp3'
+    audio.emit('playing')
+    expect(events).toEqual(['playing'])
+    adapter.dispose()
+  })
   it('applies only the latest deferred seek after metadata and suppresses earlier progress', () => {
     const audio = new FakeAudio()
     audio.readyState = 0
@@ -241,6 +608,7 @@ describe('HTML audio adapter', () => {
     audio.emit('pause')
     audio.ended = true
     audio.emit('ended')
+    audio.error = { code: 4 }
     audio.emit('error')
 
     expect(events).toEqual(['loading', 'waiting', 'playing', 'time:1.5:3', 'paused', 'ended', 'error'])
@@ -359,6 +727,16 @@ describe('HTML audio adapter', () => {
 })
 
 describe('HTML audio playback integration', () => {
+  it('keeps the queue available for a manual retry after gesture rejection', async () => {
+    const media = { ...noopMedia(), play: vi.fn().mockRejectedValueOnce(Object.assign(new Error('blocked'), { name: 'NotAllowedError' })).mockResolvedValueOnce(undefined) }
+    const engine = new PlaybackEngine({ media, resolver: { resolve: async () => ({ url: 'https://app.test/audio' }) }, sourcePolicy: { isAuthorized: url => url.origin === 'https://app.test' } })
+    engine.replace([entry('first')])
+    await engine.play()
+    expect(engine.getState()).toMatchObject({ status: 'error', error: 'Playback was blocked. Press Play to retry.', activeEntryId: 'first' })
+    await engine.play()
+    expect(engine.getState().status).toBe('playing')
+    engine.dispose()
+  })
   it('navigates mixed queues, restarts the first tone, and replays duplicate tones without Archive requests', async () => {
     let urlCount = 0
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:https://app.test/tone-${++urlCount}`)

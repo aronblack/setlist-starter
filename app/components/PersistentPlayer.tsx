@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PlaybackQueueEntry, PlaybackState } from '@/lib/player/types'
 import { isDevToneEntry } from '@/lib/player/dev-tones'
+import { isArchiveEntry } from '@/lib/player/archive-source'
 import { usePlaybackController, usePlaybackRuntimeStatus, usePlaybackSelector } from './PlaybackProvider'
 import { Artwork, Controls, Dock, DockInner, GlobalSpace, Heading, IconButton, Metadata, Panel, PanelContent, Progress, Queue, QueueRow, Sheet, Status, Volume } from './persistent-player.styles'
 
@@ -13,6 +14,7 @@ const selectPosition = (state: PlaybackState) => state.positionSeconds
 const selectDuration = (state: PlaybackState) => state.durationSeconds
 const selectVolume = (state: PlaybackState) => state.volume
 const selectMuted = (state: PlaybackState) => state.muted
+const selectError = (state: PlaybackState) => state.error
 
 function subscribeMobile(listener: () => void) {
   const media = window.matchMedia('(max-width: 767px)')
@@ -70,7 +72,8 @@ function Transport() {
   const playing = status === 'playing' || status === 'buffering' || status === 'loading'
   const index = queue.findIndex(entry => entry.entryId === active)
   const disabled = runtime !== 'ready' || !active
-  const playable = process.env.NODE_ENV === 'development' && isDevToneEntry(status === 'ended' ? queue[0] : queue[index])
+  const entry = status === 'ended' ? queue[0] : queue[index]
+  const playable = isArchiveEntry(entry) || (process.env.NODE_ENV === 'development' && isDevToneEntry(entry))
   return (
     <Controls>
       <IconButton type="button" title="Previous track" aria-label="Previous track" disabled={disabled} onClick={() => { void controller.previous().catch(() => {}) }}>&#9198;</IconButton>
@@ -118,11 +121,13 @@ function NowPlaying() {
 
 export function PlaybackStatus({ live = true }: { live?: boolean }) {
   const status = usePlaybackSelector(selectStatus)
+  const error = usePlaybackSelector(selectError)
   const queue = usePlaybackSelector(selectQueue)
   const active = usePlaybackSelector(selectActive)
   const runtime = usePlaybackRuntimeStatus()
-  const unavailable = active && (process.env.NODE_ENV !== 'development' || !isDevToneEntry(queue.find(entry => entry.entryId === active)))
-  const label = runtime === 'initializing' ? 'Initializing player' : runtime === 'error' ? 'Player unavailable' : unavailable && status !== 'ended' ? 'Playback unavailable' : ({ idle: 'Queue is empty', loading: 'Loading', buffering: 'Buffering', playing: 'Playing', paused: 'Paused', ended: 'Queue ended', error: 'Playback unavailable' })[status]
+  const entry = queue.find(item => item.entryId === active)
+  const unavailable = active && !isArchiveEntry(entry) && (process.env.NODE_ENV !== 'development' || !isDevToneEntry(entry))
+  const label = runtime === 'initializing' ? 'Initializing player' : runtime === 'error' ? 'Player unavailable' : unavailable && status !== 'ended' ? 'Playback unavailable' : status === 'error' && error ? error : ({ idle: 'Queue is empty', loading: 'Loading', buffering: 'Buffering', playing: 'Playing', paused: 'Paused', ended: 'Queue ended', error: 'Playback unavailable' })[status]
   return <Status role={live ? 'status' : undefined} aria-live={live ? 'polite' : undefined}>{label}</Status>
 }
 

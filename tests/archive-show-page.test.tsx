@@ -2,8 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import cornellCapture from './fixtures/archive/archive-cornell.compact.json'
 import soundboardCapture from './fixtures/archive/archive-soundboard.compact.json'
+import audience1988Capture from './fixtures/archive/archive-1988-candyman.compact.json'
 import ShowPage from '../app/shows/[year]/[date]/[identifier]/page'
 import Loading from '../app/shows/[year]/[date]/[identifier]/loading'
+
+vi.mock('../app/components/PlaybackProvider', () => ({
+  usePlaybackController: () => ({}),
+  usePlaybackRuntimeStatus: () => 'ready'
+}))
 
 const cornellIdentifier = 'gd1977-05-08.137572.mtx-2aud.dusborne.flac16'
 const soundboardIdentifier = 'gd66-10-07.sbd.unknown.14102.sbeok.shnf'
@@ -38,7 +44,7 @@ describe('Archive show page', () => {
     expect(html).toContain('Recording info')
   })
 
-  it('renders concert details, disclosed recording info, stream-only status, and ordered non-playable tracks', async () => {
+  it('renders concert details, stream-only status, and click-driven playback controls', async () => {
     stubFetch(cornellCapture)
     const html = await render(cornellIdentifier)
 
@@ -52,6 +58,10 @@ describe('Archive show page', () => {
     expect(html).toContain('Minglewood Blues')
     expect(html).toContain('Morning Dew')
     expect(html).toContain('aria-label="Add Minglewood Blues to setlist"')
+    expect(html).toContain('aria-label="Play Minglewood Blues"')
+    expect(html).toContain('aria-label="Play all tracks"')
+    expect(html).toContain('aria-label="Add Minglewood Blues to queue"')
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
     expect((html.match(/<li/g) ?? []).length).toBe(22)
     expect(html).not.toContain('<dt>Date</dt>')
     expect(html).toContain('https://archive.org/details/gd1977-05-08.137572.mtx-2aud.dusborne.flac16')
@@ -84,15 +94,36 @@ describe('Archive show page', () => {
     expect(html).toContain('Listening availability and recording rights have not been verified.')
   })
 
-  it('renders restricted state without descriptive recording or track metadata', async () => {
+  it('displays a cleaned track title and retains actionable playback controls', async () => {
+    stubFetch(audience1988Capture)
+    const html = await render(audience1988Capture.metadata.identifier)
+    expect(html).toContain('aria-label="Play Candyman"')
+    expect(html).toContain('aria-label="Add Candyman to setlist"')
+    expect(html).not.toContain('gd88-03-16 t05 Candyman')
+  })
+
+  it('cleans numbered prefixes without stripping a numeric song title', async () => {
+    stubFetch({
+      metadata: { title: 'Recording' },
+      files: [
+        { name: 'first.mp3', source: 'original', title: '01 - Dark Star', track: '1' },
+        { name: 'second.mp3', source: 'original', title: '1969', track: '2' }
+      ]
+    })
+    const html = await render('numbered-titles')
+    expect(html).toContain('aria-label="Play Dark Star"')
+    expect(html).toContain('aria-label="Play 1969"')
+  })
+
+  it('renders descriptions for the public stream-only soundboard metadata', async () => {
     stubFetch(soundboardCapture)
     const html = await render(soundboardIdentifier)
 
-    expect(html).toContain('Recording details withheld')
-    expect(html).toContain('restricted')
+    expect(html).not.toContain('Recording details withheld')
+    expect(html).toContain('Stream-only status')
     expect(html).toMatch(/<summary[^>]*>Recording info<\/summary>/)
-    expect(html).not.toContain('Cream Puff War')
-    expect(html).not.toContain('<ol')
+    expect(html).toContain('Cream Puff War')
+    expect(html).toContain('<ol')
   })
 
   it('withholds descriptions when item restriction evidence is malformed', async () => {

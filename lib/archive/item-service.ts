@@ -148,7 +148,20 @@ export async function getArchiveItem(identifier: string | null, options?: { incl
       recording.accessRestrictedItem === true
     const isUnavailable = recording.accessStatus === 'unavailable'
     const isAmbiguous = recording.accessStatus === 'ambiguous'
-    const isRedacted = isRestricted || isUnavailable || isAmbiguous
+    const publiclyListedStreamOnly = recording.accessRestrictedItem === true &&
+      recording.collectionStreamOnly && recording.collectionInfo.includes('GratefulDead') &&
+      ['unknown', 'stream_only'].includes(recording.accessStatus) &&
+      metadata.metadata.identifier === safeIdentifier &&
+      !Object.keys(metadata).some(key => /private|restrict|access/i.test(key) && key !== 'metadata') &&
+      !Object.keys(metadata.metadata).some(key => /private|restrict|access/i.test(key) && key !== 'access-restricted-item') &&
+      !['stream_only', 'stream-only', 'downloadable'].some(key => Object.prototype.hasOwnProperty.call(metadata.metadata, key)) &&
+      !('is_dark' in metadata) && !('is_dark' in metadata.metadata)
+    const isRedacted = (isRestricted && !publiclyListedStreamOnly) || isUnavailable || isAmbiguous
+    if (isRedacted && process.env.NODE_ENV === 'development') {
+      console.debug('[archive item] descriptions withheld', {
+        reason: isRestricted ? 'item access restricted' : isUnavailable ? 'item unavailable' : 'item access ambiguous'
+      })
+    }
     const identityCounts = new Map<string, number>()
     for (const track of normalized.tracks) identityCounts.set(track.id, (identityCounts.get(track.id) ?? 0) + 1)
     const tracks = isRedacted
@@ -166,7 +179,7 @@ export async function getArchiveItem(identifier: string | null, options?: { incl
 
     const availability: ArchiveItemAvailability = isUnavailable
       ? 'unavailable'
-      : isRestricted
+      : isRestricted && !publiclyListedStreamOnly
         ? 'restricted'
         : isAmbiguous
           ? 'ambiguous'

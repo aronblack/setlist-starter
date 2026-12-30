@@ -107,21 +107,18 @@ describe('GET /api/item', () => {
     expect(JSON.stringify(body)).not.toContain('archive.org/download')
   })
 
-  it('redacts the soundboard fixture when item-level access restriction is explicit', async () => {
+  it('returns the public stream-only soundboard descriptions without media details', async () => {
     stubFetch(jsonResponse(soundboardCapture))
     const response = await request(soundboardIdentifier)
     const body = await getBody(response)
 
     expect(response.status).toBe(200)
     expectNoStore(response)
-    expect(body).toEqual({
-      recording: {
-        identifier: soundboardIdentifier,
-        itemUrl: `https://archive.org/details/${soundboardIdentifier}`
-      },
-      availability: 'restricted',
-      tracks: []
-    })
+    expect(body).toMatchObject({ recording: { identifier: soundboardIdentifier }, availability: 'stream_only' })
+    const tracks = body.tracks as Array<Record<string, unknown>>
+    expect(tracks).toHaveLength(3)
+    expect(tracks[0].title).toBe('Cream Puff War')
+    expect(JSON.stringify(tracks)).not.toMatch(/\.shn|\.mp3|\.ogg/i)
   })
 
   it.each([

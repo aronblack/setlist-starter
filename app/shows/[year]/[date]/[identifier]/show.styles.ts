@@ -229,7 +229,7 @@ export const DiscHeading = styled.h3`
 
 export const TrackListItem = styled.li`
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr) auto auto;
+  grid-template-columns: 2rem minmax(0, 1fr) auto auto auto;
   align-items: start;
   gap: 12px;
   border-bottom: 1px solid rgb(65 68 58 / 72%);
