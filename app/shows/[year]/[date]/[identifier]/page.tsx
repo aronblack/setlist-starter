@@ -221,7 +221,7 @@ export default async function ShowPage({
     <ShowShell>
       <RecordingHeader>
         <div>
-          <StateEyebrow>Grateful Dead archive</StateEyebrow>
+          <StateEyebrow>{recording.venue ?? 'Grateful Dead archive'}</StateEyebrow>
           <RecordingTitle>{recording.title ?? 'Recording'}</RecordingTitle>
           {recording.artist && <RecordingArtist>{recording.artist}</RecordingArtist>}
           <ConcertByline>

@@ -214,7 +214,7 @@ describe('GET /api/search', () => {
     await request('q=Cornell')
     await request('q=Veneta')
     const keys = cacheMocks.get.mock.calls.map(([key]) => key)
-    expect(keys[0]).toContain('archive:search:v4:')
+    expect(keys[0]).toContain('archive:search:v6:')
     expect(keys[1]).not.toBe(keys[2])
   })
 
@@ -226,7 +226,7 @@ describe('GET /api/search', () => {
 
     expect(response.status).toBe(200)
     expect(fetchMock).toHaveBeenCalledOnce()
-    expect(cacheMocks.set).toHaveBeenCalledWith(expect.stringContaining('archive:search:v4:'), expect.objectContaining({
+    expect(cacheMocks.set).toHaveBeenCalledWith(expect.stringContaining('archive:search:v6:'), expect.objectContaining({
       items: [], page: 1, pageSize: 50, total: 0
     }), { ex: 86400 })
   })
@@ -285,5 +285,74 @@ describe('GET /api/search', () => {
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(payload).toMatchObject({ error: { code: 'internal_error' } })
     expect(JSON.stringify(payload)).not.toContain('unexpected internal failure')
+  })
+
+  it('extracts venue and geography from an actual-style Archive recording title', async () => {
+    stubFetch(jsonResponse(archiveResponse(1, 0, [{
+      identifier: 'gd1976-07-12.113813.ecm270.menke.flac16',
+      title: 'Grateful Dead Live at Orpheum Theater on 1976-07-12',
+      year: null,
+      date: '1976-07-12T00:00:00Z',
+      coverage: 'San Francisco, CA',
+      creator: 'Grateful Dead',
+      location: null,
+      source: "Sony ECM 270's => Sony TC-152SD >> MAC",
+      collection: ['GratefulDead', 'fav-*'],
+      files: [{ name: 'private.mp3' }]
+    }])))
+
+    const response = await request('q=Orpheum&nocache=1')
+    const payload = await body(response)
+
+    expect(payload.items).toEqual([expect.objectContaining({
+      identifier: 'gd1976-07-12.113813.ecm270.menke.flac16',
+      title: 'Grateful Dead Live at Orpheum Theater on 1976-07-12',
+      year: '1976',
+      date: '1976-07-12',
+      venue: 'Orpheum Theatre',
+      location: 'San Francisco, CA',
+      source: "Sony ECM 270's => Sony TC-152SD >> MAC"
+    })])
+    expect(JSON.stringify(payload)).not.toContain('private.mp3')
+  })
+
+  it('preserves valid explicit venue metadata and degrades unrecognized titles', async () => {
+    stubFetch(jsonResponse(archiveResponse(2, 0, [
+      {
+        ...archiveDocument('gd1977-05-08.explicit'),
+        coverage: 'Barton Hall',
+        location: 'Ithaca, NY',
+        title: 'An unrecognized Archive title'
+      },
+      {
+        ...archiveDocument('gd1976-07-12.unrecognized'),
+        year: null,
+        date: '1976-07-12T00:00:00Z',
+        coverage: 'San Francisco, CA',
+        title: 'A recording from a special session'
+      }
+    ])))
+
+    const response = await request('q=Grateful&nocache=1')
+    const payload = await body(response)
+
+    expect(payload.items).toEqual([
+      expect.objectContaining({ identifier: 'gd1976-07-12.unrecognized', venue: null, location: 'San Francisco, CA', year: '1976', date: '1976-07-12' }),
+      expect.objectContaining({ identifier: 'gd1977-05-08.explicit', venue: 'Barton Hall', location: 'Ithaca, NY', year: '1977' })
+    ])
+  })
+
+  it('retrieves the final Archive recording after a 50-record page', async () => {
+    const firstDocs = Array.from({ length: 50 }, (_, index) => archiveDocument(`gd1976-07-12-result-${index}`))
+    stubFetch(jsonResponse(archiveResponse(51, 0, firstDocs)))
+    const first = await body(await request('q=Orpheum&page=1&nocache=1'))
+
+    stubFetch(jsonResponse(archiveResponse(51, 50, [archiveDocument('gd1976-07-12-result-50')])))
+    const second = await body(await request('q=Orpheum&page=2&nocache=1'))
+
+    expect(first.items).toHaveLength(50)
+    expect(first.nextPage).toBe(2)
+    expect(second.items).toHaveLength(1)
+    expect(second.nextPage).toBeNull()
   })
 })

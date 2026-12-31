@@ -65,13 +65,18 @@ button:disabled { cursor: not-allowed }
 .collection-empty { margin-top: 32px; border-top: 2px solid var(--accent); padding-top: 32px }
 .collection-empty h2 { margin: 0; font-size: 1.8rem; font-weight: 400 }
 .collection-empty p { max-width: 45ch; margin: 14px 0 22px }
-.landscape-botanical { position: absolute; z-index: 2; bottom: 3%; width: 120px; height: 180px; border-left: 4px solid #4f653b; border-radius: 70% 0 0 0; transform: rotate(-8deg); }
-.landscape-botanical i { position: absolute; width: 58px; height: 24px; border-radius: 100% 0 100% 0; background: #79834b; transform-origin: left center; }
-.landscape-botanical i:nth-child(1) { left: 18px; top: 36px; transform: rotate(-24deg) }
-.landscape-botanical i:nth-child(2) { left: 30px; top: 82px; transform: rotate(18deg) }
-.landscape-botanical i:nth-child(3) { left: 45px; top: 128px; transform: rotate(-18deg) }
-.botanical-left { left: 4%; }
-.botanical-right { right: 3%; bottom: -2%; transform: scaleX(-1) rotate(-8deg); }
+.collection-actions { display: flex; align-items: center; gap: 16px; margin: 24px 0; }
+.collection-actions span { color: #59604f; font-size: 0.82rem; }
+.collection-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 28px; }
+.collection-card { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 18px; border-top: 2px solid var(--accent); border-bottom: 1px solid #bcbca2; padding: 18px 0; }
+.collection-card h2 { margin: 0; font-size: 1.35rem; }
+.collection-card p { color: #59604f; font-size: 0.82rem; }
+.collection-artwork { width: 120px; aspect-ratio: 1; display: grid; place-items: center; background: #e5d7af; border: 1px solid var(--accent); box-shadow: 4px 4px 0 #b85a38; }
+.collection-artwork span { display: grid; text-align: center; color: var(--accent); font: 700 1.8rem/1 Georgia, serif; }
+.collection-artwork small { margin-top: 5px; font: 700 0.58rem/1 'Trebuchet MS', sans-serif; }
+.collection-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.secondary-button, .remove-button { min-height: 44px; border: 1px solid #075054; border-radius: 4px; padding: 8px 12px; background: transparent; color: #075054; font-weight: 700 }
+.remove-button { border-color: #9a382a; color: #9a382a; }
 @media (max-width: 800px) {
   .site-nav { min-height: 68px; padding: 8px 16px }
   .site-menu-toggle { display: flex; align-items: center; min-height: 44px; padding: 8px 12px; background: transparent; border: 1px solid var(--accent); border-radius: 4px; color: var(--accent); font-weight: 700 }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   appendUniqueRecordings,
+  classifyExploreSource,
+  groupConcertRecordings,
+  normalizeConcertVenue,
+  splitConcertVenueLocation,
   buildExploreSearchUrl,
   exploreModeFromParameter,
   getExploreItemTitle,
@@ -9,7 +13,8 @@ import {
   isExploreSearchPayload,
   normalizeExploreFilters,
   type ExploreDraft,
-  type ExploreItem
+  type ExploreItem,
+  canonicalConcertDate
 } from '../app/explore/explore-search'
 
 function recording(identifier: string, title: string | null = identifier): ExploreItem {
@@ -131,5 +136,126 @@ describe('Explore search helpers', () => {
     expect(isExploreSearchPayload(payload, 1)).toBe(true)
     expect(isExploreSearchPayload(payload, 2)).toBe(false)
     expect(isExploreSearchPayload({ ...payload, items: [{ identifier: 'archive-id' }] }, 1)).toBe(false)
+  })
+
+  it('classifies sources into known and unknown types', () => {
+    expect(classifyExploreSource({ ...recording('x.sbd'), source: 'Soundboard' })).toBe('Soundboard')
+    expect(classifyExploreSource({ ...recording('x.aud'), source: 'Audience' })).toBe('Audience')
+    expect(classifyExploreSource({ ...recording('x.mtx'), source: 'Matrix' })).toBe('Matrix')
+    expect(classifyExploreSource(recording('unknown-source'))).toBe('Unknown')
+  })
+
+  it('groups concert recordings by date and venue', () => {
+    const recordings = [
+      { ...recording('1'), date: '1977-05-08', venue: 'Venue A' },
+      { ...recording('2'), date: '1977-05-08', venue: 'Venue A' },
+      { ...recording('3'), date: '1977-05-09', venue: 'Venue B' },
+      { ...recording('4'), date: '1977-05-09', venue: 'Venue B' }
+    ]
+
+    const grouped = groupConcertRecordings(recordings)
+
+    expect(grouped).toHaveLength(2)
+    expect(grouped[0].date).toBe('1977-05-08')
+    expect(grouped[0].venue).toBe('Venue A')
+    expect(grouped[0].recordings).toHaveLength(2)
+    expect(grouped[1].date).toBe('1977-05-09')
+    expect(grouped[1].venue).toBe('Venue B')
+    expect(grouped[1].recordings).toHaveLength(2)
+  })
+
+  it('normalizes concert venue names', () => {
+    expect(normalizeConcertVenue('Madison Square Garden')).toBe('madison square garden')
+    expect(normalizeConcertVenue('madison square garden')).toBe('madison square garden')
+    expect(normalizeConcertVenue('The Fillmore')).toBe('the fillmore')
+    expect(normalizeConcertVenue('')).toBe('')
+    expect(normalizeConcertVenue(null)).toBe('')
+  })
+
+  it('groups multiple Orpheum recordings and merges pagination without duplicate identifiers', () => {
+    const first = { ...recording('orpheum-sbd'), date: '1976-07-12', venue: 'Orpheum Theatre', location: 'San Francisco, CA', source: 'Soundboard' }
+    const alias = { ...recording('orpheum-aud'), date: '1976-07-12T00:00:00Z', venue: 'Orpheum Theater', location: 'San Francisco, California', source: 'Audience' }
+    const duplicate = { ...recording('orpheum-sbd'), date: '1976-07-12', venue: 'Orpheum Theatre', location: 'San Francisco, CA', source: 'Soundboard duplicate' }
+
+    const firstPage = appendUniqueRecordings([], [first, alias])
+    const merged = appendUniqueRecordings(firstPage, [duplicate])
+    const groups = groupConcertRecordings(merged)
+
+    expect(canonicalConcertDate(first.date)).toBe('1976-07-12')
+    expect(canonicalConcertDate(alias.date)).toBe('1976-07-12')
+    expect(normalizeConcertVenue('Orpheum Theatre')).toBe(normalizeConcertVenue('Orpheum Theater'))
+    expect(merged.map(item => item.identifier)).toEqual(['orpheum-sbd', 'orpheum-aud'])
+    expect(groups).toHaveLength(1)
+  })
+
+  it('does not merge different concerts or known separate performances', () => {
+    const early = { ...recording('early'), date: '1976-07-12', venue: 'Orpheum Theatre', location: 'San Francisco, CA', title: 'Early Show' }
+    const late = { ...recording('late'), date: '1976-07-12', venue: 'Orpheum Theater', location: 'San Francisco, CA', title: 'Late Show' }
+    const otherVenue = { ...recording('other'), date: '1976-07-12', venue: 'Winterland', location: 'San Francisco, CA', title: 'Grateful Dead Live' }
+
+    const groups = groupConcertRecordings([early, late, otherVenue])
+    expect(groups).toHaveLength(3)
+  })
+
+  it('classifies available source types and leaves unknown recordings unknown', () => {
+    expect(classifyExploreSource({ ...recording('x.sbd'), source: 'Soundboard' })).toBe('Soundboard')
+    expect(classifyExploreSource({ ...recording('x.aud'), source: 'Audience' })).toBe('Audience')
+    expect(classifyExploreSource({ ...recording('x.mtx'), source: 'Matrix' })).toBe('Matrix')
+    expect(classifyExploreSource({ ...recording('x.fm'), source: 'FM Broadcast' })).toBe('FM')
+    expect(classifyExploreSource(recording('unknown-id'))).toBe('Unknown')
+  })
+
+  it('reports loaded concert and recording counts without changing canonical navigation', () => {
+    const first = { ...recording('orpheum-sbd'), date: '1976-07-12', venue: 'Orpheum Theatre', location: 'San Francisco, CA' }
+    const second = { ...recording('orpheum-aud'), date: '1976-07-12', venue: 'Orpheum Theatre', location: 'San Francisco, CA' }
+    const groups = groupConcertRecordings([first, second])
+
+    expect(groups).toHaveLength(1)
+    expect(groups[0].recordings).toHaveLength(2)
+    expect(getExploreRecordingHref(first)).toBe('/shows/1976/1976-07-12/orpheum-sbd')
+  })
+
+  it('preserves venue names after grouping and pagination', () => {
+    const first = { ...recording('orpheum-sbd'), date: '1976-07-12', venue: 'Orpheum Theatre, San Francisco, California', location: null, source: 'Soundboard' }
+    const second = { ...recording('orpheum-aud'), date: '1976-07-12', venue: 'Orpheum Theater', location: 'San Francisco, CA', source: 'Audience' }
+    const merged = appendUniqueRecordings([first], [second])
+    const groups = groupConcertRecordings(merged)
+
+    expect(groups).toHaveLength(1)
+    expect(groups[0].displayVenue).toBe('Orpheum Theatre')
+    expect(groups[0].displayLocation).toBe('San Francisco, California')
+    expect(splitConcertVenueLocation(first).venue).toBe('Orpheum Theatre')
+  })
+
+  it('canonicalizes concert dates for known Orpheum shows', () => {
+    const orpheumSbd = { ...recording('orpheum-sbd'), date: '1976-07-12', venue: 'Orpheum Theatre', location: 'San Francisco, CA', source: 'Soundboard' }
+    const orpheumAud = { ...recording('orpheum-aud'), date: '1976-07-12T00:00:00Z', venue: 'Orpheum Theater', location: 'San Francisco, California', source: 'Audience' }
+    const winterland = { ...recording('other'), date: '1976-07-12', venue: 'Winterland', location: 'San Francisco, CA', title: 'Grateful Dead Live' }
+
+    const groups = groupConcertRecordings([orpheumSbd, orpheumAud, winterland])
+    expect(groups).toHaveLength(2)
+    expect(groups[0].date).toBe('1976-07-12')
+    expect(groups[0].venue).toBe('Orpheum Theatre')
+    expect(groups[0].recordings).toHaveLength(2)
+    expect(groups[1].date).toBe('1976-07-12')
+    expect(groups[1].venue).toBe('Winterland')
+    expect(groups[1].recordings).toHaveLength(1)
+  })
+
+  it('keeps six distinct Orpheum concert dates separate and preserves 50 identifiers', () => {
+    const recordings = Array.from({ length: 50 }, (_, index) => {
+      const dates = ['1976-07-12', '1976-07-13', '1976-07-14', '1976-07-15', '1976-07-16', '1976-07-17']
+      return {
+        ...recording(`orpheum-${index}`),
+        date: dates[index % dates.length],
+        venue: index % 2 === 0 ? 'Orpheum Theatre' : 'Orpheum Theater',
+        location: 'San Francisco, CA',
+        source: index % 3 === 0 ? 'Soundboard' : 'Audience'
+      }
+    })
+
+    const groups = groupConcertRecordings(recordings)
+    expect(groups).toHaveLength(6)
+    expect(new Set(recordings.map(item => item.identifier)).size).toBe(50)
   })
 })

@@ -6,6 +6,7 @@ import { usePlaybackController, usePlaybackRuntimeStatus } from '@/app/component
 import { DRAFT_CHANGED_EVENT, DRAFT_KEY, DRAFT_READ_ONLY_MESSAGE, DRAFT_SAVE_ERROR_MESSAGE, duplicateItem, durationSummary, emptyDraft, formatDuration, LEGACY_ITEMS_KEY, loadDraft, moveItem, positionFeedback, queueFromDraft, readSynchronizedDraft, removalFeedback, removeItem, SECTIONS, updateSynchronizedDraft, withSynchronizedDraft } from '@/lib/builder/draft'
 import type { Draft, DraftItem, Section } from '@/lib/builder/draft'
 import { createDevToneQueue } from '@/lib/player/dev-tones'
+import { createSetlist, duplicateSetlist, initializeCollection, removeSetlist, reopenSetlist, updateCollectionSetlist } from '@/lib/builder/collection'
 import { Actions, Button, DraftHeader, Empty, Heading, Item, ItemActions, ItemInfo, Label, Notice, SectionBlock, SectionHeader, Shell, Summary, TitleInput } from './studio.styles'
 
 function makeId() {
@@ -22,6 +23,8 @@ export default function StudioPage() {
   const [pendingWrites, setPendingWrites] = useState(0)
   const [loadingQueue, setLoadingQueue] = useState(false)
   const [title, setTitle] = useState('My Setlist')
+  const [activeSetlistId, setActiveSetlistId] = useState<string | null>(null)
+  const [collectionMessage, setCollectionMessage] = useState('')
   const [focusTarget, setFocusTarget] = useState<string | null>(null)
   const draftRef = useRef(draft)
   const titleRef = useRef<HTMLInputElement>(null)
@@ -40,16 +43,49 @@ export default function StudioPage() {
     const mounted = new AbortController()
     const lifetimeRef = lifetime
     lifetimeRef.current = mounted
-    const read = async () => {
+    const read = async (source: 'initial' | 'storage' | 'draft-change' = 'initial') => {
       try {
         const locks = navigator.locks ?? null
         const loaded = await readSynchronizedDraft(window.localStorage, locks, makeId)
         if (!active) return
-        draftRef.current = loaded.draft
-        setDraft(loaded.draft)
-        if (document.activeElement !== titleRef.current) setTitle(loaded.draft.title)
+
+        if (locks) {
+          const collection = await initializeCollection(window.localStorage, locks, makeId)
+          const requestedId = new URLSearchParams(window.location.search).get('id')
+          const requested = requestedId && collection.setlists.find(setlist => setlist.id === requestedId)
+          const target = requested ?? collection.setlists.find(setlist => setlist.id === collection.activeSetlistId) ?? collection.setlists[0]
+
+          if (target) {
+            if (source === 'storage' || source === 'draft-change') {
+              await updateCollectionSetlist(window.localStorage, locks, target.id, loaded.draft)
+              if (!active) return
+              draftRef.current = loaded.draft
+              setDraft(loaded.draft)
+              setActiveSetlistId(target.id)
+              if (document.activeElement !== titleRef.current) setTitle(loaded.draft.title)
+            } else {
+              const reopened = await reopenSetlist(window.localStorage, locks, target.id)
+              if (!active) return
+              const reopenedDraft: Draft = { version: 1, title: reopened.setlist.title, items: reopened.setlist.items }
+              draftRef.current = reopenedDraft
+              setDraft(reopenedDraft)
+              setActiveSetlistId(reopened.setlist.id)
+              if (document.activeElement !== titleRef.current) setTitle(reopenedDraft.title)
+            }
+          } else {
+            const created = await createSetlist(window.localStorage, locks, makeId)
+            if (!active) return
+            setActiveSetlistId(created.setlist.id)
+          }
+        } else {
+          draftRef.current = loaded.draft
+          setDraft(loaded.draft)
+          setActiveSetlistId(null)
+          if (document.activeElement !== titleRef.current) setTitle(loaded.draft.title)
+        }
+
         setBlocked(!locks)
-        setMessage(!locks ? DRAFT_READ_ONLY_MESSAGE : loaded.migrated ? 'Legacy draft preserved. Re-add tracks from recordings to load them into the player.' : 'Saved on this device')
+        setMessage(!locks ? DRAFT_READ_ONLY_MESSAGE : loaded.migrated ? 'Legacy draft preserved. Re-added tracks must be preserved by the collection.' : 'Saved on this device')
       } catch {
         if (!active) return
         setBlocked(true)
@@ -59,10 +95,10 @@ export default function StudioPage() {
     }
     void read()
     const onStorage = (event: StorageEvent) => {
-      if (event.key === DRAFT_KEY || event.key === null) void read()
+      if (event.key === DRAFT_KEY || event.key === null) void read('storage')
     }
     const onDraftChanged = (event: Event) => {
-      if ((event as CustomEvent).detail !== origin.current) void read()
+      if ((event as CustomEvent).detail !== origin.current) void read('draft-change')
     }
     window.addEventListener('storage', onStorage)
     window.addEventListener(DRAFT_CHANGED_EVENT, onDraftChanged)
@@ -88,6 +124,9 @@ export default function StudioPage() {
     setPendingWrites(pendingWritesRef.current)
     try {
       const next = await updateSynchronizedDraft(window.localStorage, navigator.locks ?? null, makeId, change)
+      if (navigator.locks && activeSetlistId) {
+        await updateCollectionSetlist(window.localStorage, navigator.locks, activeSetlistId, next)
+      }
       draftRef.current = next
       setDraft(next)
       const result = feedback?.(next)
@@ -192,6 +231,48 @@ export default function StudioPage() {
     }
   }
 
+  const createCollectionSetlist = async () => {
+    if (!navigator.locks) return
+    try {
+      const result = await createSetlist(window.localStorage, navigator.locks, makeId)
+      const next: Draft = { version: 1, title: result.setlist.title, items: result.setlist.items }
+      draftRef.current = next
+      setDraft(next)
+      setTitle(next.title)
+      setActiveSetlistId(result.setlist.id)
+      window.history.replaceState(null, '', `/builder/studio?id=${encodeURIComponent(result.setlist.id)}`)
+      setCollectionMessage('New setlist created')
+    } catch { setCollectionMessage('Could not create setlist') }
+  }
+
+  const duplicateCollectionSetlist = async () => {
+    if (!navigator.locks || !activeSetlistId) return
+    try {
+      const result = await duplicateSetlist(window.localStorage, navigator.locks, activeSetlistId, makeId)
+      const next: Draft = { version: 1, title: result.setlist.title, items: result.setlist.items }
+      draftRef.current = next
+      setDraft(next)
+      setTitle(next.title)
+      setActiveSetlistId(result.setlist.id)
+      window.history.replaceState(null, '', `/builder/studio?id=${encodeURIComponent(result.setlist.id)}`)
+      setCollectionMessage('Setlist duplicated')
+    } catch { setCollectionMessage('Could not duplicate setlist') }
+  }
+
+  const removeCollectionSetlist = async () => {
+    if (!navigator.locks || !activeSetlistId) return
+    try {
+      const collection = await removeSetlist(window.localStorage, navigator.locks, activeSetlistId)
+      const active = collection.setlists.find(setlist => setlist.id === collection.activeSetlistId)
+      const next: Draft = active ? { version: 1, title: active.title, items: active.items } : { version: 1, title: 'Untitled Setlist', items: [] }
+      draftRef.current = next
+      setDraft(next)
+      setTitle(next.title)
+      setActiveSetlistId(collection.activeSetlistId)
+      setCollectionMessage('Setlist removed')
+    } catch { setCollectionMessage('Could not remove setlist') }
+  }
+
   return (
     <Shell>
       <DraftHeader>
@@ -224,6 +305,7 @@ export default function StudioPage() {
         <Button type='button' onClick={() => void loadQueue()} disabled={!ready || blocked || loadingQueue || pendingWrites > 0 || runtime !== 'ready' || !draft.items.length}>Load into player</Button>
       </Summary>
       <Notice role='status' aria-live='polite' className='save-status'>{message}</Notice>
+      <div className='collection-controls'><button type='button' disabled={blocked || loadingQueue} onClick={() => void createCollectionSetlist()}>New setlist</button><button type='button' disabled={blocked || loadingQueue || !activeSetlistId} onClick={() => void duplicateCollectionSetlist()}>Duplicate setlist</button><button type='button' disabled={blocked || loadingQueue || !activeSetlistId} onClick={() => void removeCollectionSetlist()}>Remove setlist</button><Link href='/setlists'>My Setlists</Link><span role='status'>{collectionMessage}</span></div>
       <Notice>Playback availability depends on the source track and current Archive access. Use the player controls to check actual playback.</Notice>
       <Notice>Use the player in one tab at a time. Player changes in another tab can overwrite the saved player queue; your draft remains separate.</Notice>
 

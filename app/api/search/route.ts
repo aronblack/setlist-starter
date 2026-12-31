@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 
 const PAGE_SIZE = 50
 const SEARCH_CACHE_TTL_SECONDS = 60 * 60 * 24
-const SEARCH_CACHE_VERSION = 'v4'
+const SEARCH_CACHE_VERSION = 'v6'
 
 interface SearchItem {
   identifier: string
@@ -60,14 +60,39 @@ function projectDocument(document: ArchiveSearchDocument): SearchItem {
     .map(normalizedString)
     .filter((value): value is string => value !== null)
 
+  const title = normalizedString(document.title)
+  const recordingDate = canonicalSearchDate(document.date)
+  const explicitYear = normalizedYear(document.year)
+  const explicitLocation = normalizedString(document.location)
+  const coverage = normalizedString(document.coverage)
+  const extracted = extractVenueAndDate(title)
+
+  let venue: string | null = null
+  let location: string | null = explicitLocation
+
+  if (coverage && looksGeographicLocation(coverage) && !location) {
+    location = coverage
+  } else if (coverage) {
+    venue = coverage
+  }
+
+  if (extracted.venue && extracted.date && (!recordingDate || extracted.date === recordingDate)) {
+    if (looksGeographicLocation(coverage) || !coverage) {
+      venue = displayVenueName(extracted.venue)
+    }
+  }
+
+  if (venue) venue = displayVenueName(venue)
+  const date = recordingDate ?? (extracted.date && extracted.venue ? extracted.date : null)
+
   return {
     identifier,
-    title: normalizedString(document.title),
-    year: normalizedYear(document.year),
-    date: normalizedString(document.date),
-    venue: normalizedString(document.coverage),
+    title,
+    year: explicitYear ?? (date ? date.slice(0, 4) : null),
+    date,
+    venue,
     artist: normalizedString(document.creator),
-    location: null,
+    location,
     source: normalizedString(document.source),
     collectionInfo
   }
@@ -133,6 +158,35 @@ function buildPayload(archiveResponse: ArchiveSearchResponse, page: number): Sea
     pageSize: PAGE_SIZE,
     total: archiveResponse.response.numFound
   }
+}
+
+function canonicalSearchDate(value: unknown): string | null {
+  const date = normalizedString(value)
+  if (!date) return null
+  const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/.exec(date)
+  if (!match) return null
+  const parsed = new Date(`${match[1]}T00:00:00Z`)
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== match[1]) return null
+  return match[1]
+}
+
+function extractVenueAndDate(title: string | null): { venue: string | null; date: string | null } {
+  if (!title) return { venue: null, date: null }
+  const match = /^.*\bLive\s+at\s+(.+?)\s+on\s+(\d{4}-\d{2}-\d{2})(?:$|\s)/i.exec(title)
+  if (!match) return { venue: null, date: null }
+  const venue = match[1].trim().replace(/[,;\s]+$/, '')
+  const date = canonicalSearchDate(match[2])
+  return { venue: venue || null, date }
+}
+
+function looksGeographicLocation(value: string | null): boolean {
+  if (!value) return false
+  return /,\s*(?:[A-Z]{2}|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)(?:\s*,.*)?$/.test(value)
+}
+
+function displayVenueName(value: string | null): string | null {
+  if (!value) return null
+  return value.trim().replace(/\btheater\b/gi, 'Theatre').replace(/\btheatre\b/gi, 'Theatre').replace(/\s+/g, ' ') || null
 }
 
 export async function GET(req: NextRequest) {

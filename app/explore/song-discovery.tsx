@@ -128,8 +128,8 @@ export function PerformanceVersion({ performance, primary = false }: { performan
   const href = getExploreRecordingHref({ identifier: recording.identifier, title: null, year: null, date: recording.date ?? null, venue: null, artist: null, location: null, source: null, collectionInfo: [] })
   return <div className='performance-version'>
     {primary && <time className='performance-date'>{formatPerformanceDate(recording.date ?? null)}</time>}
-    {primary && <h3>{track.title}</h3>}
-    <p className='performance-context'>{[recording.venue, recording.location, sourceType ? `${sourceType} recording` : null, formatDuration(track.durationSeconds)].filter(Boolean).join(' · ')}</p>
+    {primary && <h3>{recording.venue ?? recording.location ?? 'Venue not listed'}</h3>}
+    <p className='performance-context'>{[track.title, recording.location, sourceType ? `${sourceType} recording` : null, formatDuration(track.durationSeconds)].filter(Boolean).join(' · ')}</p>
     {!primary && <p className='performance-alternative'>{[formatPerformanceDate(recording.date ?? null), recording.venue, recording.location, recording.title ?? recording.identifier].filter(Boolean).join(' · ')}</p>}
     <div className='actions'>
       <ArchivePlaybackActions recording={recording} tracks={[track]} />

@@ -124,3 +124,119 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function exploreModeFromParameter(mode: string | null): 'concerts' | 'songs' {
   return mode === 'songs' ? 'songs' : 'concerts'
 }
+
+export type ExploreSourceType = 'Soundboard' | 'Audience' | 'Matrix' | 'FM' | 'Unknown'
+
+export interface ExploreConcertGroup {
+  key: string
+  date: string | null
+  venue: string | null
+  location: string | null
+  evidence: string
+  displayVenue: string | null
+  displayLocation: string | null
+  recordings: ExploreItem[]
+}
+
+export function normalizeConcertVenue(value: string | null): string {
+  if (!value) return ''
+  return value.normalize('NFKC').toLowerCase()
+    .replace(/\btheatre\b/g, 'theater')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim().replace(/\s+/g, ' ')
+}
+
+export function normalizeConcertLocation(value: string | null): string {
+  if (!value) return ''
+  return value.normalize('NFKC').toLowerCase()
+    .replace(/\bcalifornia\b/g, 'ca')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim().replace(/\s+/g, ' ')
+}
+
+export function getConcertPerformanceEvidence(item: ExploreItem): string {
+  const title = item.title ?? ''
+  const match = title.match(/\b(early|late|matinee|evening|afternoon|morning|first|second)\s+(?:show|performance)?\b/i)
+  if (match) return match[1].toLowerCase()
+  if (/\bset\s*(?:1|one|i)\b/i.test(title)) return 'set-1'
+  if (/\bset\s*(?:2|two|ii)\b/i.test(title)) return 'set-2'
+  return ''
+}
+
+export function groupConcertRecordings(items: ExploreItem[]): ExploreConcertGroup[] {
+  const unique = appendUniqueRecordings([], items)
+  const groups = new Map<string, ExploreConcertGroup>()
+
+  for (const item of unique) {
+    const display = splitConcertVenueLocation(item)
+    const date = canonicalConcertDate(item.date)
+    const venue = normalizeConcertVenue(display.venue)
+    const location = normalizeConcertLocation(display.location)
+    const evidence = getConcertPerformanceEvidence(item)
+
+    if (!date) {
+      const key = JSON.stringify(['undated', item.identifier])
+      groups.set(key, { key, date: null, venue: item.venue, location: item.location, evidence, displayVenue: display.venue, displayLocation: display.location, recordings: [item] })
+      continue
+    }
+
+    if (!venue) {
+      const key = JSON.stringify([date, location, evidence])
+      groups.set(key, { key, date, venue: item.venue, location: item.location, evidence, displayVenue: display.venue, displayLocation: display.location, recordings: [item] })
+      continue
+    }
+
+    const key = JSON.stringify([date, venue, location, evidence])
+    const existing = groups.get(key)
+    if (existing) existing.recordings.push(item)
+    else groups.set(key, { key, date, venue: item.venue, location: item.location, evidence, displayVenue: display.venue, displayLocation: display.location, recordings: [item] })
+  }
+
+  return [...groups.values()].sort((left, right) => {
+    const dateSort = (left.date ?? '9999').localeCompare(right.date ?? '9999')
+    if (dateSort !== 0) return dateSort
+    return (left.venue ?? '').localeCompare(right.venue ?? '')
+  })
+}
+
+export function classifyExploreSource(item: ExploreItem): ExploreSourceType {
+  const source = `${item.source ?? ''} ${item.title ?? ''}`
+  const identifier = item.identifier
+
+  if (/\b(?:pre[- ]?fm|fm|broadcast)\b/i.test(source) && !/\b(?:matrix|mtx)\b/i.test(source)) return 'FM'
+  if (/\b(?:matrix|mtx)\b/i.test(`${source} ${identifier}`) && !/\b(?:audience|aud|sbd|soundboard|composite|mix)\b/i.test(source)) return 'Matrix'
+  if (/\b(?:sbd|soundboard)\b/i.test(`${source} ${identifier}`)) return 'Soundboard'
+  if (/\b(?:aud|audience)\b/i.test(`${source} ${identifier}`)) return 'Audience'
+  return 'Unknown'
+}
+
+export function formatExploreConcertDate(value: string | null): string | null {
+  const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/)
+  if (!match) return null
+  const date = new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00Z`)
+  if (!Number.isFinite(date.getTime())) return null
+  return new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date)
+}
+
+export function formatExploreConcertTitle(item: ExploreItem): string {
+  const title = item.title?.trim() || item.identifier
+  if (!item.date && !item.venue) return title
+  return title.replace(/^Grateful\s+Dead\s+(?:Live\s+)?(?:at\s+)?/i, '').replace(/\s+(?:on|@)\s+\d{4}-\d{2}-\d{2}.*$/i, '') || item.venue || item.identifier
+}
+
+export function splitConcertVenueLocation(item: ExploreItem): { venue: string | null; location: string | null } {
+  if (!item.venue) return { venue: null, location: item.location }
+  const parts = item.venue.split(',').map(part => part.trim()).filter(Boolean)
+  if (parts.length >= 2 && /\b(venue|theater|theatre|hall|auditorium|arena|stadium|garden|center|centre|park)\b/i.test(parts[0])) {
+    const displayVenue = parts[0].replace(/\bTheater\b/gi, 'Theatre')
+    return { venue: displayVenue, location: item.location ?? parts.slice(1).join(', ') }
+  }
+  const displayVenue = item.venue.replace(/\bTheater\b/gi, 'Theatre')
+  return { venue: displayVenue, location: item.location }
+}
+
+export function canonicalConcertDate(value: string | null): string | null {
+  const match = value?.match(/^(\d{4}-\d{2}-\d{2})(?:T.*)?$/)
+  if (!match || !isValidExploreDate(match[1])) return null
+  return match[1]
+}

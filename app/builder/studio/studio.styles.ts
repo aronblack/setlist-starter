@@ -14,6 +14,9 @@ export const Shell = styled.main`
   color: var(--ink);
   a { color: var(--teal); font-weight: 700; }
   :focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
+  .collection-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+  .collection-controls button { min-height: 44px; border: 1px solid var(--teal); border-radius: 3px; padding: 8px 12px; background: transparent; color: var(--teal); font-weight: 700; }
+  .collection-controls span { color: #59604f; font-size: 0.76rem; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   @media (max-width: 650px) { padding: 32px 16px 110px; }
 `

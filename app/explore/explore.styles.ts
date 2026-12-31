@@ -1,5 +1,4 @@
 import styled from 'styled-components'
-import Link from 'next/link'
 
 export const ExploreShell = styled.main`
   width: min(100% - 48px, 1100px);
@@ -186,37 +185,73 @@ export const RecordingListItem = styled.li`
   min-width: 0;
 `
 
-export const RecordingCard = styled(Link)`
+export const RecordingCard = styled.article`
   display: grid;
   gap: 5px;
   min-width: 0;
   border-bottom: 1px solid #c9c7af;
   padding: 18px 4px;
   color: inherit;
-  text-decoration: none;
 
   .concert-date {
     color: #9a482f;
     font: 700 0.82rem/1.4 ui-monospace, monospace;
   }
 
-  .concert-source {
-    margin-top: 6px;
-    font-size: 0.78rem;
+  .concert-alternatives {
+    margin-top: 8px;
   }
 
-  .concert-source summary {
-    color: #59604f;
+  .concert-alternatives summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    color: #075054;
+    font-weight: 700;
     cursor: pointer;
   }
 
-  &:hover {
-    background: #ede8d3;
-    text-decoration: none;
+  .concert-alternatives summary .concert-chevron { margin-left: 6px; transition: transform 120ms ease; }
+  .concert-alternatives[open] summary .concert-chevron { transform: rotate(180deg); }
+
+  .concert-alternatives ul {
+    display: grid;
+    gap: 8px;
+    margin: 8px 0 0;
+    padding: 0 0 0 16px;
+    list-style: none;
   }
 
-  &:hover span:first-child {
-    text-decoration: underline;
+  .concert-alternatives li {
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 10px;
+    border-left: 2px solid #79834b;
+    padding: 8px 10px;
+  }
+
+  .concert-alternatives strong {
+    color: #075054;
+  }
+
+  .concert-alternatives span,
+  .concert-alternatives small {
+    color: #59604f;
+    overflow-wrap: anywhere;
+  }
+
+  .concert-alternatives a,
+  .concert-detail-link {
+    color: #075054;
+    font-size: 0.82rem;
+    font-weight: 700;
+  }
+
+  @media (max-width: 700px) {
+    .concert-alternatives li {
+      grid-template-columns: 1fr;
+    }
   }
 `
 

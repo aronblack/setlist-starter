@@ -7,6 +7,10 @@ import SongDiscovery from './song-discovery'
 import {
   appendUniqueRecordings,
   buildExploreSearchUrl,
+  classifyExploreSource,
+  formatExploreConcertDate,
+  formatExploreConcertTitle,
+  groupConcertRecordings,
   exploreModeFromParameter,
   getExploreRecordingHref,
   getSafeSearchError,
@@ -75,6 +79,7 @@ function ExploreContent() {
   const [draft, setDraft] = useState<ExploreDraft>(EMPTY_DRAFT)
   const [submittedFilters, setSubmittedFilters] = useState<ExploreFilters>(EMPTY_FILTERS)
   const [items, setItems] = useState<ExploreItem[]>([])
+  const [rawRecordingCount, setRawRecordingCount] = useState(0)
   const [nextPage, setNextPage] = useState<number | null>(null)
   const [total, setTotal] = useState<number | null>(null)
   const [status, setStatus] = useState<ExploreStatus>('initialLoading')
@@ -99,6 +104,7 @@ function ExploreContent() {
 
     setSubmittedFilters(filters)
     setItems([])
+    setRawRecordingCount(0)
     setNextPage(null)
     setTotal(null)
     setStatus('initialLoading')
@@ -107,6 +113,7 @@ function ExploreContent() {
       const payload = await requestExplorePage(filters, 1, controller.signal)
       if (requests.current.generation !== generation || controller.signal.aborted) return
       setItems(payload.items)
+      setRawRecordingCount(payload.items.length)
       setNextPage(payload.nextPage)
       setTotal(payload.total)
       setStatus(payload.items.length > 0 ? 'ready' : 'empty')
@@ -133,6 +140,7 @@ function ExploreContent() {
       const payload = await requestExplorePage(submittedFilters, page, controller.signal)
       if (requests.current.generation !== generation || controller.signal.aborted) return
       setItems(current => appendUniqueRecordings(current, payload.items))
+      setRawRecordingCount(current => current + payload.items.length)
       setNextPage(payload.nextPage)
       setTotal(payload.total)
       setStatus(payload.items.length > 0 || items.length > 0 ? 'ready' : 'empty')
@@ -165,6 +173,7 @@ function ExploreContent() {
         const payload = await requestExplorePage(EMPTY_FILTERS, 1, controller.signal)
         if (activeRequests.generation !== generation || controller.signal.aborted) return
         setItems(payload.items)
+        setRawRecordingCount(payload.items.length)
         setNextPage(payload.nextPage)
         setTotal(payload.total)
         setStatus(payload.items.length > 0 ? 'ready' : 'empty')
@@ -201,6 +210,8 @@ function ExploreContent() {
     void startSearch(EMPTY_FILTERS)
   }
 
+  const concertGroups = groupConcertRecordings(items)
+  const uniqueConcertCount = concertGroups.length
   const statusMessage = status === 'initialLoading'
     ? 'Searching recording metadata'
     : status === 'loadMoreLoading'
@@ -211,7 +222,7 @@ function ExploreContent() {
           ? 'Recording search failed'
           : status === 'loadMoreError'
             ? 'Could not load the next page'
-            : `${items.length} recordings loaded`
+            : 'Ready'
 
   return (
     <ExploreShell>
@@ -290,27 +301,45 @@ function ExploreContent() {
       <ScopeNote>Recording-level metadata only; listed recordings do not verify individual song performances.</ScopeNote>
 
       <ResultSummary>
-        <span>{total === null ? `${items.length} recordings loaded` : `Showing ${items.length} of ${total} recordings`}</span>
+        <span>{total === null ? `${uniqueConcertCount} concerts · ${items.length} unique recording versions` : `${uniqueConcertCount} concerts · ${items.length} unique recording versions · ${rawRecordingCount} records retrieved · ${total} total Archive recordings${nextPage === null && rawRecordingCount >= total ? ' · complete' : ''}`}</span>
         <StatusText aria-live='polite' aria-atomic='true'>{statusMessage}</StatusText>
       </ResultSummary>
 
       {error && <Alert role='alert'>{error}</Alert>}
       {status === 'error' && <FilterActions><FormButton type='button' $secondary onClick={() => void startSearch(submittedFilters)}>Retry search</FormButton></FilterActions>}
 
-      <ResultList aria-label='Recording search results'>
-        {items.map(item => {
-          const showHref = getExploreRecordingHref(item)
-          const date = formatExploreConcertDate(item.date)
-          const title = formatExploreConcertTitle(item)
-          const location = [item.venue, item.location].filter((value): value is string => Boolean(value)).join(' · ')
+      <ResultList aria-label='Concert search results'>
+        {concertGroups.map(group => {
+          const primary = group.recordings[0]
+          const date = formatExploreConcertDate(group.date)
+          const venue = group.displayVenue || primary.venue
+          const location = group.displayLocation || primary.location
 
           return (
-            <RecordingListItem key={item.identifier}>
-              <RecordingCard href={showHref}>
+            <RecordingListItem key={group.key}>
+              <RecordingCard>
                 {date && <span className='concert-date'>{date}</span>}
-                <CardTitle>{title}</CardTitle>
+                <CardTitle>{venue || formatExploreConcertTitle(primary)}</CardTitle>
                 {location && <CardMetadata>{location}</CardMetadata>}
-                {item.source && <details className='concert-source'><summary>Recording source</summary><CardMetadata>{item.source}</CardMetadata></details>}
+                <CardMetadata>{group.recordings.length} recording {group.recordings.length === 1 ? 'version' : 'versions'} loaded</CardMetadata>
+                {group.recordings.length > 1 && <details className='concert-alternatives'>
+                  <summary>{group.recordings.length} recording alternatives <span className='concert-chevron' aria-hidden='true'>⌄</span></summary>
+                  <ul>
+                    {group.recordings.map(item => {
+                      const source = classifyExploreSource(item)
+                      const transfer = item.source && !/^fav-/i.test(item.source) && !item.collectionInfo.includes(item.source) ? item.source : null
+                      return (
+                        <li key={item.identifier}>
+                          <strong>{source}</strong>
+                          {transfer && <span>{transfer}</span>}
+                          <small>Recording ID: {item.identifier}</small>
+                          <a href={getExploreRecordingHref(item)}>View recording</a>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </details>}
+                {group.recordings.length === 1 && <a className='concert-detail-link' href={getExploreRecordingHref(primary)}>View recording</a>}
               </RecordingCard>
             </RecordingListItem>
           )
@@ -329,18 +358,4 @@ function ExploreContent() {
       </>}
     </ExploreShell>
   )
-}
-
-function formatExploreConcertDate(value: string | null): string | null {
-  const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/)
-  if (!match) return null
-  const date = new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00Z`)
-  if (!Number.isFinite(date.getTime())) return null
-  return new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date)
-}
-
-function formatExploreConcertTitle(item: { title: string | null; identifier: string; date: string | null; venue: string | null; location: string | null }): string {
-  const title = item.title?.trim() || item.identifier
-  if (!item.date && !item.venue) return title
-  return title.replace(/^Grateful\s+Dead\s+(?:Live\s+)?(?:at\s+)?/i, '').replace(/\s+(?:on|@)\s+\d{4}-\d{2}-\d{2}.*$/i, '') || item.venue || item.identifier
 }
