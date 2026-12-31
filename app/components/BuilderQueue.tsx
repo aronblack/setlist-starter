@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 const KEY = 'gd:builder:queue'
+const LEGACY_QUEUE_EVENT = 'gd:builder:queue-changed'
 
 type Item = {
   identifier: string
@@ -13,17 +14,67 @@ type Item = {
   addedAt: number
 }
 
-export default function BuilderQueue() {
-  const [items, setItems] = useState<Item[]>([])
-  useEffect(() => {
-    try { setItems(JSON.parse(localStorage.getItem(KEY) || '[]')) } catch {}
-  }, [])
-  const remove = (url: string) => {
-    const next = items.filter(i => i.url !== url)
-    localStorage.setItem(KEY, JSON.stringify(next))
-    setItems(next)
+const EMPTY_ITEMS: Item[] = []
+let builderQueueRaw: string | null = null
+let builderQueueSnapshot: Item[] = EMPTY_ITEMS
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseBuilderQueue(value: unknown): Item[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap(item => {
+    if (!isRecord(item) || typeof item.identifier !== 'string' || typeof item.url !== 'string' || typeof item.title !== 'string') return []
+    if (item.trackNum !== undefined && item.trackNum !== null && (!Number.isSafeInteger(item.trackNum) || Number(item.trackNum) < 0)) return []
+    if (item.date !== undefined && typeof item.date !== 'string') return []
+    if (item.venue !== undefined && typeof item.venue !== 'string') return []
+    if (item.addedAt !== undefined && (!Number.isSafeInteger(item.addedAt) || Number(item.addedAt) < 0)) return []
+    return [{
+      identifier: item.identifier,
+      url: item.url,
+      title: item.title,
+      ...(typeof item.trackNum === 'number' ? { trackNum: item.trackNum } : {}),
+      ...(typeof item.date === 'string' ? { date: item.date } : {}),
+      ...(typeof item.venue === 'string' ? { venue: item.venue } : {}),
+      addedAt: typeof item.addedAt === 'number' ? item.addedAt : 0
+    }]
+  })
+}
+
+function getBuilderQueueSnapshot(): Item[] {
+  if (typeof window === 'undefined') return EMPTY_ITEMS
+  const raw = window.localStorage.getItem(KEY)
+  if (raw === builderQueueRaw) return builderQueueSnapshot
+  builderQueueRaw = raw
+  try { builderQueueSnapshot = parseBuilderQueue(JSON.parse(raw ?? '[]')) } catch { builderQueueSnapshot = EMPTY_ITEMS }
+  return builderQueueSnapshot
+}
+
+function subscribeBuilderQueue(listener: () => void) {
+  if (typeof window === 'undefined') return () => {}
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === KEY || event.key === null) listener()
   }
-  const clear = () => { localStorage.removeItem(KEY); setItems([]) }
+  window.addEventListener('storage', onStorage)
+  window.addEventListener(LEGACY_QUEUE_EVENT, listener)
+  return () => {
+    window.removeEventListener('storage', onStorage)
+    window.removeEventListener(LEGACY_QUEUE_EVENT, listener)
+  }
+}
+
+function writeBuilderQueue(items: Item[]) {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(KEY, JSON.stringify(items))
+  builderQueueRaw = null
+  window.dispatchEvent(new Event(LEGACY_QUEUE_EVENT))
+}
+
+export default function BuilderQueue() {
+  const items = useSyncExternalStore(subscribeBuilderQueue, getBuilderQueueSnapshot, () => EMPTY_ITEMS)
+  const remove = (url: string) => writeBuilderQueue(items.filter(i => i.url !== url))
+  const clear = () => writeBuilderQueue([])
 
   if (items.length === 0) return null
 

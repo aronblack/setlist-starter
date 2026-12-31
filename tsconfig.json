@@ -20,7 +20,6 @@
     "types": [
       "@types/node"
     ],
-    "baseUrl": ".",
     "paths": {
       "@/*": [
         "./*"

@@ -1,49 +1,53 @@
 import styled from 'styled-components'
 
 export const ShowShell = styled.main`
-  --show-ink: #f3efe6;
-  --show-muted: #b6b4a9;
-  --show-rule: #41443a;
-  --show-gold: #e4b34f;
-  --show-green: #8fa184;
+  --show-ink: #34382d;
+  --show-muted: #59604f;
+  --show-rule: #c9c7af;
+  --show-gold: #b85a38;
+  --show-green: #536039;
 
-  width: min(100% - 48px, 1040px);
+  width: min(100% - 48px, 1100px);
   min-height: calc(100vh - 112px);
   margin: 0 auto;
-  padding: 68px 0 90px;
+  padding: 48px 0 90px;
   color: var(--show-ink);
-  background-image: repeating-linear-gradient(135deg, transparent 0 18px, rgb(255 255 255 / 1.2%) 18px 19px);
 
   & :focus-visible {
-    outline: 2px solid var(--show-gold);
-    outline-offset: 4px;
+    outline: 3px solid #b85a38;
+    outline-offset: 3px;
   }
 
   @media (max-width: 600px) {
-    width: min(100% - 32px, 1040px);
+    width: calc(100% - 32px);
     padding-top: 32px;
   }
 `
 
 export const StateEyebrow = styled.p`
   margin: 0 0 13px;
-  color: var(--show-green, #8fa184);
-  font: 600 0.72rem/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--show-green, #536039);
+  font: 700 0.72rem/1.35 ui-monospace, monospace;
   text-transform: uppercase;
 `
 
 export const RecordingHeader = styled.header`
-  max-width: 850px;
-  border-top: 2px solid var(--show-gold);
-  padding: 22px 0 32px;
-  border-bottom: 1px solid var(--show-rule);
+  max-width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 270px); gap: 30px;
+  align-items: start; border-top: 4px solid #d6a83b; padding: 24px 0 32px; border-bottom: 1px solid var(--show-rule);
+  .recording-landscape { position: relative; overflow: hidden; width: 100%; aspect-ratio: 4 / 3; background: #e7d9ae; }
+  .recording-landscape .landscape-sun { width: 28%; height: auto; aspect-ratio: 1; top: 10%; right: 16%; }
+  .recording-landscape .landscape-ridge-back { height: 72%; }
+  .recording-landscape .landscape-ridge-middle { height: 56%; }
+  .recording-landscape .landscape-ridge-front { height: 40%; }
+  .recording-landscape .landscape-river { width: 42%; height: 37%; right: 8%; }
+  @media (max-width: 600px) { grid-template-columns: 1fr; .recording-landscape { max-width: 100%; aspect-ratio: 2 / 1; } }
 `
 
 export const RecordingTitle = styled.h1`
   max-width: 22ch;
   margin: 0;
-  color: var(--show-ink);
-  font: 400 3.55rem/1.05 Georgia, 'Times New Roman', serif;
+  color: #075054;
+  font: 400 3.55rem/1.05 Georgia, serif;
   overflow-wrap: anywhere;
 
   @media (max-width: 600px) {
@@ -53,8 +57,8 @@ export const RecordingTitle = styled.h1`
 
 export const RecordingArtist = styled.p`
   margin: 13px 0 0;
-  color: #d3cbbb;
-  font: 400 1.08rem/1.4 Georgia, 'Times New Roman', serif;
+  color: #4c5342;
+  font: 400 1.08rem/1.4 Georgia, serif;
 `
 
 export const ConcertByline = styled.p`
@@ -62,8 +66,9 @@ export const ConcertByline = styled.p`
   flex-wrap: wrap;
   gap: 5px 12px;
   margin: 18px 0 0;
-  color: #e2d7bd;
-  font-size: 0.9rem;
+  color: #34382d;
+  font-size: 1rem;
+  font-weight: 700;
   line-height: 1.5;
 
   span + span::before,
@@ -98,7 +103,7 @@ export const MetadataItem = styled.div`
     margin-bottom: 5px;
     color: var(--show-muted);
     font-size: 0.73rem;
-    font-weight: 600;
+    font-weight: 700;
   }
 
   dd {
@@ -115,18 +120,16 @@ export const ArchiveLink = styled.a`
   align-items: center;
   min-height: 42px;
   margin-top: 26px;
-  border: 1px solid #6e6a58;
+  border: 1px solid #075054;
   border-radius: 3px;
   padding: 0 15px;
-  color: #f0d28e;
+  color: #075054;
   font-size: 0.86rem;
-  font-weight: 600;
+  font-weight: 700;
   text-decoration: none;
-  transition: background-color 140ms ease, border-color 140ms ease;
 
   &:hover {
-    border-color: var(--show-gold);
-    background: rgb(228 179 79 / 8%);
+    background: #e5e6d3;
   }
 `
 
@@ -143,7 +146,7 @@ export const RecordingInfo = styled.details`
   }
 
   ${ArchiveLink} {
-    min-height: 34px;
+    min-height: 44px;
     margin-top: 0;
     padding: 0 10px;
   }
@@ -151,15 +154,14 @@ export const RecordingInfo = styled.details`
 
 export const RecordingInfoSummary = styled.summary`
   width: fit-content;
-  min-height: 32px;
-  color: #f0d28e;
+  min-height: 44px;
+  color: #075054;
   font-size: 0.86rem;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
-  text-underline-offset: 4px;
 
   &:hover {
-    color: #ffe4a8;
+    text-decoration: underline;
   }
 `
 
@@ -168,15 +170,15 @@ export const AvailabilityNote = styled.aside`
   gap: 6px;
   max-width: 850px;
   margin: 24px 0 0;
-  border-left: 3px solid var(--show-gold);
+  border-left: 3px solid #b85a38;
   padding: 12px 16px;
-  background: #22231d;
-  color: #d8d5ca;
+  background: #eee8d2;
+  color: #34382d;
   font-size: 0.88rem;
   line-height: 1.5;
 
   strong {
-    color: #f1d18a;
+    color: #075054;
     font-size: 0.78rem;
   }
 `
@@ -186,8 +188,12 @@ export const TrackSection = styled.section`
   margin-top: 42px;
 
   header {
-    display: block;
-    border-bottom: 1px solid var(--show-rule);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: end;
+    justify-content: space-between;
+    border-bottom: 2px solid #075054;
     padding-bottom: 15px;
   }
 
@@ -197,8 +203,8 @@ export const TrackSection = styled.section`
 
   h2 {
     margin: 0;
-    color: var(--show-ink);
-    font: 400 1.65rem/1.2 Georgia, 'Times New Roman', serif;
+    color: #075054;
+    font: 400 1.8rem/1.2 Georgia, serif;
   }
 
   > ${AvailabilityNote} {
@@ -220,10 +226,10 @@ export const TrackList = styled.ol`
 
 export const DiscHeading = styled.h3`
   margin: 24px 0 0;
-  border-bottom: 1px solid rgb(65 68 58 / 72%);
+  border-bottom: 1px solid var(--show-rule);
   padding: 0 4px 8px;
-  color: #d7c18e;
-  font: 600 0.76rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #536039;
+  font: 700 0.76rem/1.4 ui-monospace, monospace;
   text-transform: uppercase;
 `
 
@@ -232,7 +238,7 @@ export const TrackListItem = styled.li`
   grid-template-columns: 2rem minmax(0, 1fr) auto auto auto;
   align-items: start;
   gap: 12px;
-  border-bottom: 1px solid rgb(65 68 58 / 72%);
+  border-bottom: 1px solid var(--show-rule);
   padding: 13px 4px;
 
   @media (max-width: 600px) {
@@ -246,8 +252,8 @@ export const TrackListItem = styled.li`
 `
 
 export const TrackOrder = styled.span`
-  color: var(--show-gold);
-  font: 600 0.78rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #a14830;
+  font: 700 0.78rem/1.4 ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 `
 
@@ -269,10 +275,14 @@ export const TrackDuration = styled.span`
 
 export const TrackUnavailable = styled.span`
   max-width: 9rem;
-  color: #d3cbbb;
+  color: #59604f;
   font-size: 0.75rem;
   line-height: 1.4;
-  @media (max-width: 600px) { grid-column: 2 / -1; max-width: none; }
+
+  @media (max-width: 600px) {
+    grid-column: 2 / -1;
+    max-width: none;
+  }
 `
 
 export const LoadingLayout = styled.section`
@@ -280,7 +290,7 @@ export const LoadingLayout = styled.section`
 `
 
 export const LoadingHeader = styled.header`
-  border-top: 2px solid var(--show-gold);
+  border-top: 4px solid #d6a83b;
   border-bottom: 1px solid var(--show-rule);
   padding: 22px 0 32px;
 `
@@ -289,13 +299,13 @@ export const LoadingEyebrow = styled.div`
   width: 10rem;
   height: 0.75rem;
   margin-bottom: 18px;
-  background: #45483c;
+  background: #d3d1ba;
 `
 
 export const LoadingTitle = styled.div`
   width: min(74%, 35rem);
-  height: clamp(2.5rem, 8vw, 4.4rem);
-  background: #393b32;
+  height: 3.5rem;
+  background: #d3d1ba;
 
   @media (max-width: 600px) {
     width: 92%;
@@ -307,7 +317,7 @@ export const LoadingByline = styled.div`
   width: min(66%, 29rem);
   height: 0.95rem;
   margin-top: 20px;
-  background: #33362e;
+  background: #d3d1ba;
 
   @media (max-width: 600px) {
     width: 78%;
@@ -322,7 +332,7 @@ export const LoadingSectionHeading = styled.div`
   width: 10rem;
   height: 1.6rem;
   margin-bottom: 24px;
-  background: #393b32;
+  background: #d3d1ba;
 `
 
 export const LoadingTrackRows = styled.ol`
@@ -333,14 +343,14 @@ export const LoadingTrackRows = styled.ol`
 
 export const LoadingTrackRow = styled.li`
   height: 3.25rem;
-  border-bottom: 1px solid rgb(65 68 58 / 72%);
+  border-bottom: 1px solid var(--show-rule);
   padding: 1rem 4px;
 
   &::before {
     display: block;
     width: min(70%, 31rem);
     height: 0.9rem;
-    background: #33362e;
+    background: #d3d1ba;
     content: '';
   }
 `
@@ -359,13 +369,13 @@ export const VisuallyHidden = styled.span`
 
 export const StatePanel = styled.section`
   max-width: 680px;
-  border-top: 2px solid var(--show-gold);
+  border-top: 4px solid #d6a83b;
   padding: 25px 0 0;
 
   h1 {
     margin: 0;
-    color: var(--show-ink);
-    font: 400 3rem/1.1 Georgia, 'Times New Roman', serif;
+    color: #075054;
+    font: 400 3rem/1.1 Georgia, serif;
     overflow-wrap: anywhere;
 
     @media (max-width: 600px) {

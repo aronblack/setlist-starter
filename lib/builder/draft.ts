@@ -63,6 +63,20 @@ function safeText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 500 && !/https?:\/\//i.test(value)
 }
 
+const DRAFT_IDENTITY_KEYS = new Set([
+  'recordingId',
+  'trackId',
+  'title',
+  'date',
+  'venue',
+  'durationSeconds',
+  'sourceType'
+])
+
+function hasOnlyDraftIdentityKeys(value: Record<string, unknown>): boolean {
+  return Object.keys(value).every(key => DRAFT_IDENTITY_KEYS.has(key))
+}
+
 export function parseDraft(value: unknown): Draft | null {
   if (!record(value) || value.version !== 1 || typeof value.title !== 'string' || value.title.length > 500 || !Array.isArray(value.items) || value.items.length > 500) return null
   const items: DraftItem[] = []
@@ -71,11 +85,25 @@ export function parseDraft(value: unknown): Draft | null {
     if (!record(raw) || !safeText(raw.id) || ids.has(raw.id) || !safeText(raw.title) || typeof raw.segue !== 'boolean' || typeof raw.legacy !== 'boolean' || !SECTIONS.some(section => section === raw.section)) return null
     let identity: DraftItem['identity'] = null
     if (raw.identity !== null) {
-      if (!record(raw.identity) || raw.legacy || 'entryId' in raw.identity) return null
+      if (!record(raw.identity) || raw.legacy || 'entryId' in raw.identity || !hasOnlyDraftIdentityKeys(raw.identity)) return null
+      if (!safeText(raw.identity.recordingId) || !safeText(raw.identity.trackId) || !safeText(raw.identity.title)) return null
+      if (raw.identity.date !== null && (typeof raw.identity.date !== 'string' || !safeText(raw.identity.date))) return null
+      if (raw.identity.venue !== null && (typeof raw.identity.venue !== 'string' || !safeText(raw.identity.venue))) return null
+      if (raw.identity.sourceType !== null && (typeof raw.identity.sourceType !== 'string' || !safeText(raw.identity.sourceType))) return null
+      if (raw.identity.durationSeconds !== null && (typeof raw.identity.durationSeconds !== 'number' || !Number.isFinite(raw.identity.durationSeconds) || raw.identity.durationSeconds < 0 || raw.identity.durationSeconds > 24 * 60 * 60)) return null
       try {
-        const [entry] = replaceQueue([{ ...raw.identity, entryId: raw.id } as PlaybackQueueEntry])
-        const { entryId: _entryId, ...safeIdentity } = entry
-        identity = safeIdentity
+        const entry: PlaybackQueueEntry = {
+          entryId: raw.id,
+          recordingId: raw.identity.recordingId,
+          trackId: raw.identity.trackId,
+          title: raw.identity.title,
+          date: raw.identity.date,
+          venue: raw.identity.venue,
+          durationSeconds: raw.identity.durationSeconds,
+          sourceType: raw.identity.sourceType
+        }
+        const [safeEntry] = replaceQueue([entry])
+        identity = draftIdentity(safeEntry)
       } catch {
         return null
       }
@@ -200,4 +228,16 @@ export function removalFeedback(draft: Draft, id: string): { message: string; fo
 export function queueFromDraft(draft: Draft): PlaybackQueueEntry[] {
   const entries = SECTIONS.flatMap(section => draft.items.filter(item => item.section === section).flatMap(item => item.identity ? [{ ...item.identity, entryId: item.id }] : []))
   return replaceQueue(entries)
+}
+
+function draftIdentity(entry: PlaybackQueueEntry): Omit<PlaybackQueueEntry, 'entryId'> {
+  return {
+    recordingId: entry.recordingId,
+    trackId: entry.trackId,
+    title: entry.title,
+    date: entry.date,
+    venue: entry.venue,
+    durationSeconds: entry.durationSeconds,
+    sourceType: entry.sourceType
+  }
 }

@@ -13,16 +13,18 @@ const Actions = styled.div`
   align-items: center;
 
   button {
-    min-height: 36px;
-    border: 1px solid #a68b50;
+    min-height: 44px;
+    min-width: 44px;
+    border: 1px solid #075054;
     border-radius: 3px;
     padding: 4px 10px;
     background: transparent;
-    color: #f0d28e;
+    color: #075054;
     cursor: pointer;
   }
+  button:first-child:not([aria-label*='Play all']) { border-radius: 50%; font-size: 1rem; }
   button:disabled { opacity: 0.55; cursor: default; }
-  span { color: #d3cbbb; font-size: 0.75rem; }
+  span { color: #34382d; font-size: 0.75rem; }
 `
 
 export default function ArchivePlaybackActions({ recording, tracks, all = false }: {
@@ -94,9 +96,9 @@ export default function ArchivePlaybackActions({ recording, tracks, all = false 
   const title = tracks[0]?.title ?? 'track'
   return <Actions>
     <button type='button' disabled={pending || runtime !== 'ready' || !tracks.some(track => track.id)} onClick={() => { void run('play') }} aria-label={all ? 'Play all tracks' : `Play ${title}`}>
-      {all ? 'Play All' : 'Play'}
+      {all ? 'Play All' : '▶'}
     </button>
-    {!all && <button type='button' disabled={pending || runtime !== 'ready' || !tracks[0]?.id} onClick={() => { void run('queue') }} aria-label={`Add ${title} to queue`}>Queue</button>}
+    {!all && <button type='button' disabled={pending || runtime !== 'ready' || !tracks[0]?.id} onClick={() => { void run('queue') }} aria-label={`Add ${title} to queue`}>＋</button>}
     {pending && <button type='button' onClick={() => {
       cancelArchivePlaybackAction(controller, abort.current, playbackIntent.current)
     }}>Cancel</button>}

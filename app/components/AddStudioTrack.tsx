@@ -6,14 +6,15 @@ import { DRAFT_CHANGED_EVENT, DRAFT_READ_ONLY_MESSAGE, DRAFT_SAVE_ERROR_MESSAGE,
 import type { ArchiveDraftTrack } from '@/lib/builder/archive-track'
 
 const Button = styled.button`
-  min-height: 36px;
-  border: 1px solid #a68b50;
+  min-height: 44px;
+  min-width: 44px;
+  border: 1px solid #075054;
   border-radius: 3px;
   padding: 4px 10px;
   background: transparent;
-  color: #f0d28e;
+  color: #075054;
   cursor: pointer;
-  &:focus-visible { outline: 2px solid #e4b34f; outline-offset: 3px; }
+  &:focus-visible { outline: 3px solid #b85a38; outline-offset: 3px; }
 `
 
 export default function AddStudioTrack({ track, title }: { track: ArchiveDraftTrack; title: string }) {
@@ -36,5 +37,5 @@ export default function AddStudioTrack({ track, title }: { track: ArchiveDraftTr
     }
   }
 
-  return <div><Button type='button' onClick={add} disabled={pending || !track.identity} aria-label={`Add ${title} to setlist`}>Add</Button><span role='status'>{track.error ?? message}</span></div>
+  return <div><Button type='button' onClick={add} disabled={pending || !track.identity} aria-label={`Add ${title} to setlist`} title={`Add ${title} to setlist`}>＋</Button><span role='status'>{track.error ?? message}</span></div>
 }

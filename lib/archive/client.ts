@@ -21,7 +21,9 @@ export interface ArchiveSearchParams {
   page?: number
   rows?: number
   year?: string
+  yearEnd?: string
   date?: string
+  includeDescription?: boolean
 }
 
 export interface ArchiveClientOptions {
@@ -35,7 +37,9 @@ interface ValidatedSearchParams {
   page: number
   rows: number
   year: string | null
+  yearEnd: string | null
   date: string | null
+  includeDescription: boolean
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -63,6 +67,10 @@ function validateSearchParams(params: ArchiveSearchParams): ValidatedSearchParam
   if (year !== null && (!/^\d{4}$/.test(year) || Number(year) < 1965 || Number(year) > 1995)) {
     throw new ArchiveInputError(`Year must be a four-digit year from 1965 to 1995`)
   }
+  const yearEnd = params.yearEnd ?? null
+  if (yearEnd !== null && (!year || !/^\d{4}$/.test(yearEnd) || Number(yearEnd) < Number(year) || Number(yearEnd) > 1995)) {
+    throw new ArchiveInputError('End year must be from the start year through 1995')
+  }
 
   const date = params.date ?? null
   if (date !== null && !isValidArchiveDate(date)) {
@@ -81,7 +89,7 @@ function validateSearchParams(params: ArchiveSearchParams): ValidatedSearchParam
     throw new ArchiveInputError(`Rows must be an integer from 1 to ${MAX_ROWS}`)
   }
 
-  return { query, page, rows, year, date }
+  return { query, page, rows, year, yearEnd, date, includeDescription: params.includeDescription === true }
 }
 
 function buildSearchUrl(params: ValidatedSearchParams) {
@@ -89,10 +97,11 @@ function buildSearchUrl(params: ValidatedSearchParams) {
   const clauses = ['collection:GratefulDead']
   if (params.query) {
     const escapedQuery = escapeArchiveQuery(params.query)
-    clauses.push(`(title:"${escapedQuery}" OR creator:"${escapedQuery}" OR coverage:"${escapedQuery}" OR source:"${escapedQuery}")`)
+    const description = params.includeDescription ? ` OR description:"${escapedQuery}"` : ''
+    clauses.push(`(title:"${escapedQuery}" OR creator:"${escapedQuery}" OR coverage:"${escapedQuery}" OR source:"${escapedQuery}"${description})`)
   }
   if (params.year) {
-    clauses.push(`date:[${params.year}-01-01T00\\:00\\:00Z TO ${params.year}-12-31T23\\:59\\:59Z]`)
+    clauses.push(`date:[${params.year}-01-01T00\\:00\\:00Z TO ${params.yearEnd ?? params.year}-12-31T23\\:59\\:59Z]`)
   }
   if (params.date) {
     clauses.push(`date:[${params.date}T00\\:00\\:00Z TO ${params.date}T23\\:59\\:59Z]`)

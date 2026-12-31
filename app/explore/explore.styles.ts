@@ -2,39 +2,40 @@ import styled from 'styled-components'
 import Link from 'next/link'
 
 export const ExploreShell = styled.main`
-  width: min(100% - 40px, 980px);
+  width: min(100% - 48px, 1100px);
   margin: 0 auto;
-  padding: 48px 0 72px;
-  color: #f3efe6;
+  padding: 48px 0 90px;
+  color: #34382d;
 
   & :focus-visible {
-    outline: 2px solid #e4b34f;
+    outline: 3px solid #b85a38;
     outline-offset: 3px;
   }
 
   @media (max-width: 600px) {
-    width: min(100% - 28px, 980px);
+    width: calc(100% - 32px);
     padding-top: 32px;
   }
 `
 
 export const ExploreHeader = styled.header`
-  padding-bottom: 26px;
-  border-bottom: 1px solid #393630;
+  border-top: 4px solid #d6a83b;
+  padding: 24px 0 26px;
+  border-bottom: 1px solid #b5b39a;
 
   p {
     margin: 0 0 10px;
-    color: #a7b49b;
-    font: 600 0.72rem/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #536039;
+    font: 700 0.72rem/1.3 ui-monospace, monospace;
   }
 
   h1 {
     margin: 0;
-    color: #f4ede0;
-    font: 400 2.6rem/1.08 Georgia, 'Times New Roman', serif;
+    color: #075054;
+    font: 400 3.5rem/1.08 Georgia, serif;
 
     @media (max-width: 600px) {
-      font-size: 2rem;
+      font-size: 2.4rem;
     }
   }
 `
@@ -42,7 +43,7 @@ export const ExploreHeader = styled.header`
 export const ExploreForm = styled.form`
   margin-top: 24px;
   padding-bottom: 20px;
-  border-bottom: 1px solid #393630;
+  border-bottom: 1px solid #b5b39a;
 `
 
 export const FilterFieldset = styled.fieldset`
@@ -54,9 +55,9 @@ export const FilterFieldset = styled.fieldset`
   legend {
     margin-bottom: 12px;
     padding: 0;
-    color: #a7b49b;
-    font-size: 0.78rem;
-    font-weight: 600;
+    color: #536039;
+    font-size: 0.8rem;
+    font-weight: 700;
   }
 `
 
@@ -75,37 +76,32 @@ export const Field = styled.div`
   display: grid;
   gap: 7px;
 
-  &:first-child {
-    @media (max-width: 600px) {
+  @media (max-width: 600px) {
+    &:first-child {
       grid-column: 1 / -1;
     }
   }
 `
 
 export const FormLabel = styled.label`
-  color: #c9c1b2;
+  color: #34382d;
   font-size: 0.8rem;
-  font-weight: 600;
+  font-weight: 700;
 `
 
 export const FilterInput = styled.input`
   width: 100%;
   min-width: 0;
-  height: 42px;
-  border: 1px solid #4a463d;
-  border-radius: 4px;
+  min-height: 44px;
+  border: 1px solid #8a9079;
+  border-radius: 3px;
   padding: 0 11px;
-  background: #111310;
-  color: #f4efe6;
-  color-scheme: dark;
+  background: #fffdf6;
+  color: #34382d;
   font: inherit;
 
   &:hover {
-    border-color: #77705f;
-  }
-
-  &:focus {
-    border-color: #e4b34f;
+    border-color: #075054;
   }
 `
 
@@ -117,20 +113,20 @@ export const FilterActions = styled.div`
 `
 
 export const FormButton = styled.button<{ $secondary?: boolean }>`
-  min-height: 40px;
-  border: 1px solid ${({ $secondary }) => $secondary ? '#575248' : '#e4b34f'};
-  border-radius: 4px;
-  padding: 0 16px;
-  background: ${({ $secondary }) => $secondary ? '#191a17' : '#dba941'};
-  color: ${({ $secondary }) => $secondary ? '#e5dfd3' : '#211b10'};
+  min-height: 44px;
+  border: 1px solid #075054;
+  border-radius: 3px;
+  padding: 8px 16px;
+  background: ${({ $secondary }) => $secondary ? 'transparent' : '#075054'};
+  color: ${({ $secondary }) => $secondary ? '#075054' : '#fffdf6'};
   font-family: inherit;
   font-size: 0.88rem;
-  font-weight: 600;
-  line-height: 1;
+  font-weight: 700;
+  line-height: 1.2;
   cursor: pointer;
 
   &:hover:not(:disabled) {
-    background: ${({ $secondary }) => $secondary ? '#24251f' : '#efbd58'};
+    background: ${({ $secondary }) => $secondary ? '#e5e6d3' : '#0c6466'};
   }
 
   &:disabled {
@@ -141,13 +137,13 @@ export const FormButton = styled.button<{ $secondary?: boolean }>`
 
 export const ValidationMessage = styled.p`
   margin: 12px 0 0;
-  color: #e28d83;
+  color: #9a382a;
   font-size: 0.85rem;
 `
 
 export const ScopeNote = styled.p`
   margin: 14px 0 0;
-  color: #a8a397;
+  color: #59604f;
   font-size: 0.82rem;
   line-height: 1.5;
 `
@@ -159,32 +155,31 @@ export const ResultSummary = styled.div`
   align-items: baseline;
   gap: 8px 18px;
   margin: 27px 0 13px;
-  color: #e4b34f;
+  color: #075054;
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
 `
 
 export const StatusText = styled.p`
   margin: 0;
-  color: #aaa69c;
+  color: #59604f;
   font-size: 0.82rem;
 `
 
 export const Alert = styled.div`
   margin: 12px 0;
-  border-left: 3px solid #bd695e;
+  border-left: 3px solid #b85a38;
   padding: 10px 12px;
-  background: #211715;
-  color: #f0b0a7;
+  background: #f3ded0;
+  color: #772f27;
   font-size: 0.9rem;
 `
 
 export const ResultList = styled.ul`
-  display: grid;
-  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
+  border-top: 2px solid #075054;
 `
 
 export const RecordingListItem = styled.li`
@@ -195,31 +190,44 @@ export const RecordingCard = styled(Link)`
   display: grid;
   gap: 5px;
   min-width: 0;
-  border: 1px solid #373831;
-  border-left: 3px solid #687c5b;
-  border-radius: 3px;
-  padding: 14px 16px;
-  background: #151713;
+  border-bottom: 1px solid #c9c7af;
+  padding: 18px 4px;
   color: inherit;
   text-decoration: none;
-  transition: border-color 120ms ease, background-color 120ms ease;
+
+  .concert-date {
+    color: #9a482f;
+    font: 700 0.82rem/1.4 ui-monospace, monospace;
+  }
+
+  .concert-source {
+    margin-top: 6px;
+    font-size: 0.78rem;
+  }
+
+  .concert-source summary {
+    color: #59604f;
+    cursor: pointer;
+  }
 
   &:hover {
-    border-color: #79715e;
-    border-left-color: #d6a542;
-    background: #1b1d18;
+    background: #ede8d3;
     text-decoration: none;
+  }
+
+  &:hover span:first-child {
+    text-decoration: underline;
   }
 `
 
 export const CardTitle = styled.span`
-  color: #f2ecdf;
-  font: 400 1.18rem/1.3 Georgia, 'Times New Roman', serif;
+  color: #075054;
+  font: 400 1.3rem/1.3 Georgia, serif;
   overflow-wrap: anywhere;
 `
 
 export const CardMetadata = styled.span`
-  color: #b6b2a7;
+  color: #4c5342;
   font-size: 0.84rem;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -227,8 +235,8 @@ export const CardMetadata = styled.span`
 
 export const CardIdentifier = styled.span`
   margin-top: 2px;
-  color: #8da084;
-  font: 0.72rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #536039;
+  font: 0.72rem/1.4 ui-monospace, monospace;
   overflow-wrap: anywhere;
 `
 

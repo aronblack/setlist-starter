@@ -4,7 +4,7 @@ import type { Draft, DraftItem, DraftLocks } from '../lib/builder/draft'
 import { PlaybackController } from '../lib/player/controller'
 import { createDevToneQueue, createDevToneSources } from '../lib/player/dev-tones'
 import { PlaybackEngine } from '../lib/player/engine'
-import type { PlaybackMediaPort } from '../lib/player/types'
+import type { PlaybackMediaPort, PlaybackQueueEntry } from '../lib/player/types'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -20,7 +20,16 @@ function storage(initial: Record<string, string> = {}) {
 }
 
 function tone(id: string, index = 0): DraftItem {
-  const { entryId: _entryId, ...identity } = createDevToneQueue()[index]
+  const entry: PlaybackQueueEntry = createDevToneQueue()[index]
+  const identity: Omit<PlaybackQueueEntry, 'entryId'> = {
+    recordingId: entry.recordingId,
+    trackId: entry.trackId,
+    title: entry.title,
+    date: entry.date,
+    venue: entry.venue,
+    durationSeconds: entry.durationSeconds,
+    sourceType: entry.sourceType
+  }
   return { id, section: 'Set One', title: identity.title, segue: false, identity, legacy: false }
 }
 

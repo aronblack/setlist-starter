@@ -1,5 +1,5 @@
 'use client'
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import React, { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
 
 export type QueueItem = {
   identifier: string
@@ -38,6 +38,64 @@ export function usePlayer(): Ctx {
 }
 
 const KEY_QUEUE = 'gd:builder:queue'
+const LEGACY_QUEUE_EVENT = 'gd:builder:queue-changed'
+const SERVER_QUEUE: QueueItem[] = []
+let legacyQueueRaw: string | null = null
+let legacyQueueSnapshot: QueueItem[] = SERVER_QUEUE
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseLegacyQueue(value: unknown): QueueItem[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap(item => {
+    if (!isRecord(item) || typeof item.identifier !== 'string' || typeof item.url !== 'string' || typeof item.title !== 'string') return []
+    if (item.trackNum !== undefined && item.trackNum !== null && (!Number.isSafeInteger(item.trackNum) || Number(item.trackNum) < 0)) return []
+    if (item.date !== undefined && typeof item.date !== 'string') return []
+    if (item.venue !== undefined && typeof item.venue !== 'string') return []
+    if (item.addedAt !== undefined && (!Number.isSafeInteger(item.addedAt) || Number(item.addedAt) < 0)) return []
+    return [{
+      identifier: item.identifier,
+      url: item.url,
+      title: item.title,
+      ...(typeof item.trackNum === 'number' ? { trackNum: item.trackNum } : {}),
+      ...(typeof item.date === 'string' ? { date: item.date } : {}),
+      ...(typeof item.venue === 'string' ? { venue: item.venue } : {}),
+      ...(typeof item.addedAt === 'number' ? { addedAt: item.addedAt } : {})
+    }]
+  })
+}
+
+function getLegacyQueueSnapshot(): QueueItem[] {
+  if (typeof window === 'undefined') return SERVER_QUEUE
+  const raw = window.localStorage.getItem(KEY_QUEUE)
+  if (raw === legacyQueueRaw) return legacyQueueSnapshot
+  legacyQueueRaw = raw
+  try {
+    legacyQueueSnapshot = parseLegacyQueue(JSON.parse(raw ?? '[]'))
+  } catch {
+    legacyQueueSnapshot = SERVER_QUEUE
+  }
+  return legacyQueueSnapshot
+}
+
+function subscribeLegacyQueue(listener: () => void) {
+  if (typeof window === 'undefined') return () => {}
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === KEY_QUEUE || event.key === null) listener()
+  }
+  window.addEventListener('storage', onStorage)
+  window.addEventListener(LEGACY_QUEUE_EVENT, listener)
+  return () => {
+    window.removeEventListener('storage', onStorage)
+    window.removeEventListener(LEGACY_QUEUE_EVENT, listener)
+  }
+}
+
+function emitLegacyQueueChange() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(LEGACY_QUEUE_EVENT))
+}
 
 export function persistLegacyQueueChange(storage: Pick<Storage, 'setItem'>, queue: QueueItem[], loaded: boolean, revision: number, savedRevision: number): number {
   if (!loaded || revision === savedRevision) return savedRevision
@@ -46,44 +104,31 @@ export function persistLegacyQueueChange(storage: Pick<Storage, 'setItem'>, queu
 }
 
 export default function PlayerProvider({ children }: { children: React.ReactNode }) {
-  const [queue, setQueue] = useState<QueueItem[]>([])
-  const [queueLoaded, setQueueLoaded] = useState(false)
-  const [queueRevision, setQueueRevision] = useState(0)
-  const savedRevision = useRef(0)
-  const [current] = useState(0)
-  const [playing] = useState(false)
+  const queue = useSyncExternalStore(subscribeLegacyQueue, getLegacyQueueSnapshot, () => SERVER_QUEUE)
 
-  useEffect(() => {
-    try {
-      const q = JSON.parse(localStorage.getItem(KEY_QUEUE) || '[]')
-      if (Array.isArray(q)) {
-        setQueue(q)
-        setQueueLoaded(true)
-      }
-    } catch {}
+  const writeQueue = useCallback((next: QueueItem[]) => {
+    try { window.localStorage.setItem(KEY_QUEUE, JSON.stringify(next)) } catch {}
+    legacyQueueRaw = null
+    emitLegacyQueueChange()
   }, [])
-  useEffect(() => {
-    try { savedRevision.current = persistLegacyQueueChange(localStorage, queue, queueLoaded, queueRevision, savedRevision.current) } catch {}
-  }, [queue, queueLoaded, queueRevision])
 
   const api = useMemo<Ctx>(() => ({
-    queue, current, playing,
+    queue,
+    current: 0,
+    playing: false,
     enqueue: (item) => {
-      setQueueRevision(revision => revision + 1)
-      setQueue(q => {
-        const toAdd = Array.isArray(item) ? item : [item]
-        const map = new Map(q.map(x => [x.url, x]))
-        toAdd.forEach(x => map.set(x.url, { ...x, addedAt: x.addedAt ?? Date.now() }))
-        return Array.from(map.values())
-      })
+      const toAdd = Array.isArray(item) ? item : [item]
+      const map = new Map(queue.map(x => [x.url, x]))
+      toAdd.forEach(x => map.set(x.url, { ...x, addedAt: x.addedAt ?? Date.now() }))
+      writeQueue(Array.from(map.values()))
     },
-    remove: (url) => { setQueueRevision(revision => revision + 1); setQueue(q => q.filter(x => x.url !== url)) },
-    clear: () => { setQueueRevision(revision => revision + 1); setQueue([]) },
+    remove: (url) => writeQueue(queue.filter(x => x.url !== url)),
+    clear: () => writeQueue([]),
     playAt: () => {},
     toggle: () => {},
     next: () => {},
-    prev: () => {},
-  }), [queue, current, playing])
+    prev: () => {}
+  }), [queue, writeQueue])
 
   return <PlayerCtx.Provider value={api}>{children}</PlayerCtx.Provider>
 }

@@ -76,9 +76,9 @@ function Transport() {
   const playable = isArchiveEntry(entry) || (process.env.NODE_ENV === 'development' && isDevToneEntry(entry))
   return (
     <Controls>
-      <IconButton type="button" title="Previous track" aria-label="Previous track" disabled={disabled} onClick={() => { void controller.previous().catch(() => {}) }}>&#9198;</IconButton>
-      <IconButton $primary type="button" title={playing ? 'Pause' : 'Play'} aria-label={playing ? 'Pause' : status === 'ended' ? 'Replay queue' : 'Play'} disabled={disabled || (!playing && !playable)} onClick={() => playing ? controller.pause() : void controller.play().catch(() => {})}>{playing ? '\u275A\u275A' : '\u25B6'}</IconButton>
-      <IconButton type="button" title="Next track" aria-label="Next track" disabled={disabled} onClick={() => { void controller.next().catch(() => {}) }}>&#9197;</IconButton>
+      <IconButton type="button" title="Previous track" aria-label="Previous track" disabled={disabled} onClick={() => { void controller.previous().catch(() => {}) }}><TransportIcon name='previous' /></IconButton>
+      <IconButton $primary type="button" title={playing ? 'Pause' : 'Play'} aria-label={playing ? 'Pause' : status === 'ended' ? 'Replay queue' : 'Play'} disabled={disabled || (!playing && !playable)} onClick={() => playing ? controller.pause() : void controller.play().catch(() => {})}><TransportIcon name={playing ? 'pause' : 'play'} /></IconButton>
+      <IconButton type="button" title="Next track" aria-label="Next track" disabled={disabled} onClick={() => { void controller.next().catch(() => {}) }}><TransportIcon name='next' /></IconButton>
     </Controls>
   )
 }
@@ -116,7 +116,10 @@ function NowPlaying() {
   const queue = usePlaybackSelector(selectQueue)
   const active = usePlaybackSelector(selectActive)
   const entry = queue.find(item => item.entryId === active)
-  return <Metadata><strong>{entry?.title ?? 'Queue is empty'}</strong>{entry && (entry.date || entry.venue) && <span>{[entry.date, entry.venue].filter(Boolean).join(' | ')}</span>}</Metadata>
+  return <Metadata>
+    {entry && <svg className='player-thumbnail' viewBox='0 0 64 64' aria-hidden='true'><rect width='64' height='64' fill='#F7F1DF'/><circle cx='46' cy='18' r='9' fill='#D6A83B'/><path d='M0 38 Q16 22 32 38T64 34V64H0Z' fill='#79834B'/><path d='M0 48 Q18 34 36 48T64 44V64H0Z' fill='#075054'/><path d='M38 64c-12-8 13-13 2-21 10 7 19 12 7 21z' fill='#357D80'/></svg>}
+    <strong>{entry?.title ?? 'Queue is empty'}</strong>{entry && (entry.date || entry.venue) && <span>{[entry.date, entry.venue].filter(Boolean).join(' | ')}</span>}
+  </Metadata>
 }
 
 export function PlaybackStatus({ live = true }: { live?: boolean }) {
@@ -169,7 +172,7 @@ export function ExpandedContent({ close, liveStatus = true }: { close: () => voi
   }
   return (
     <PanelContent>
-      <Heading><div><span>NOW PLAYING</span><h2 id="player-heading">The listening room</h2></div><IconButton ref={closeRef} type="button" aria-label="Close player" title="Close player" onClick={close}>&#215;</IconButton></Heading>
+      <Heading><div><span>NOW PLAYING</span><h2 id="player-heading">The listening room</h2></div><IconButton ref={closeRef} type="button" aria-label="Close player" title="Close player" onClick={close}><TransportIcon name='remove' /></IconButton></Heading>
       <Landscape />
       <NowPlaying />
       <PlaybackStatus live={liveStatus} />
@@ -184,13 +187,28 @@ export function ExpandedContent({ close, liveStatus = true }: { close: () => voi
         <QueueRow key={entry.entryId} ref={node => { if (node) rows.current.set(entry.entryId, node)
           else rows.current.delete(entry.entryId) }} $active={entry.entryId === active}>
           <button data-control="select" type="button" aria-label={`Select ${queueEntryLabel(entry, index, queue.length)}`} aria-current={entry.entryId === active ? 'true' : undefined} disabled={runtime !== 'ready'} onClick={() => controller.select(entry.entryId)}><strong>{entry.title}</strong>{(entry.date || entry.venue) && <small>{[entry.date, entry.venue].filter(Boolean).join(' | ')}</small>}</button>
-          <IconButton data-control="up" type="button" title="Move up" aria-label={`Move ${queueEntryLabel(entry, index, queue.length)} up`} disabled={index === 0 || runtime !== 'ready'} onClick={() => move(index, -1)}>&#8593;</IconButton>
-          <IconButton data-control="down" type="button" title="Move down" aria-label={`Move ${queueEntryLabel(entry, index, queue.length)} down`} disabled={index === queue.length - 1 || runtime !== 'ready'} onClick={() => move(index, 1)}>&#8595;</IconButton>
-          <IconButton type="button" title="Remove" aria-label={`Remove ${queueEntryLabel(entry, index, queue.length)}`} disabled={runtime !== 'ready'} onClick={() => remove(index)}>&#215;</IconButton>
+          <IconButton data-control="up" type="button" title="Move up" aria-label={`Move ${queueEntryLabel(entry, index, queue.length)} up`} disabled={index === 0 || runtime !== 'ready'} onClick={() => move(index, -1)}><TransportIcon name='up' /></IconButton>
+          <IconButton data-control="down" type="button" title="Move down" aria-label={`Move ${queueEntryLabel(entry, index, queue.length)} down`} disabled={index === queue.length - 1 || runtime !== 'ready'} onClick={() => move(index, 1)}><TransportIcon name='down' /></IconButton>
+          <IconButton type="button" title="Remove" aria-label={`Remove ${queueEntryLabel(entry, index, queue.length)}`} disabled={runtime !== 'ready'} onClick={() => remove(index)}><TransportIcon name='remove' /></IconButton>
         </QueueRow>
       ))}</Queue>}
     </PanelContent>
   )
+}
+
+function TransportIcon({ name }: { name: 'previous' | 'play' | 'pause' | 'next' | 'up' | 'down' | 'remove' | 'close' | 'open' }) {
+  const paths = {
+    previous: <path d='M6 5v14M18 6l-9 6 9 6z' />,
+    play: <path d='M8 5l11 7-11 7z' />,
+    pause: <path d='M7 5h4v14H7zm6 0h4v14h-4z' />,
+    next: <path d='M18 5v14M6 6l9 6-9 6z' />,
+    up: <path d='M12 18V6m-6 6 6-6 6 6' />,
+    down: <path d='M12 6v12m-6-6 6 6 6-6' />,
+    remove: <path d='M6 6l12 12M18 6L6 18' />,
+    close: <path d='M6 14l6-6 6 6' />,
+    open: <path d='M6 10l6 6 6-6' />
+  }
+  return <svg viewBox='0 0 24 24' width='18' height='18' aria-hidden='true' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round'>{paths[name]}</svg>
 }
 
 export default function PersistentPlayer() {
@@ -250,7 +268,7 @@ export default function PersistentPlayer() {
       <GlobalSpace />
       {runtime === 'error' && !visible && <Status $standalone role="status">Player unavailable</Status>}
       {expanded && (mobile ? <Sheet ref={dialogRef} aria-labelledby="player-heading" onCancel={event => { event.preventDefault(); close() }}><ExpandedContent close={close} /></Sheet> : <Panel ref={panelRef} aria-labelledby="player-heading"><ExpandedContent close={close} liveStatus={!visible} /></Panel>)}
-      {visible && <Dock ref={dockRef} aria-label="Playback controls"><DockInner><NowPlaying /><PlaybackStatus live={!expanded || !mobile} /><Transport /><Timeline /><VolumeControl /><IconButton ref={openerRef} type="button" title={expanded ? 'Close player' : 'Open player'} aria-label={expanded ? 'Close player' : 'Open player'} aria-expanded={expanded} onClick={() => expanded ? close() : setExpanded(true)}>{expanded ? '\u2304' : '\u2303'}</IconButton></DockInner></Dock>}
+      {visible && <Dock ref={dockRef} aria-label="Playback controls"><DockInner><NowPlaying /><PlaybackStatus live={!expanded || !mobile} /><Transport /><Timeline /><VolumeControl /><IconButton ref={openerRef} type="button" title={expanded ? 'Close player' : 'Open player'} aria-label={expanded ? 'Close player' : 'Open player'} aria-expanded={expanded} onClick={() => expanded ? close() : setExpanded(true)}><TransportIcon name={expanded ? 'close' : 'open'} /></IconButton></DockInner></Dock>}
     </>
   )
 }

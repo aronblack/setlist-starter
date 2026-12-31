@@ -120,3 +120,7 @@ function isValidExploreDate(value: string): boolean {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
+
+export function exploreModeFromParameter(mode: string | null): 'concerts' | 'songs' {
+  return mode === 'songs' ? 'songs' : 'concerts'
+}

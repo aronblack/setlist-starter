@@ -1,12 +1,38 @@
 'use client'
 import { useState } from 'react'
 import BuilderQueue from '@/app/components/BuilderQueue'
+import type { QueueItem } from '@/app/components/PlayerProvider'
 
 type Item = { id: string, title: string, segue: boolean }
 const KEY = 'gd:builder:queue'
 
-function readQueue(): any[] {
-  try { return JSON.parse(localStorage.getItem(KEY) || '[]') } catch { return [] }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readQueue(): QueueItem[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(KEY) || '[]')
+    if (!Array.isArray(value)) return []
+    return value.flatMap(item => {
+      if (!isRecord(item)) return []
+      const candidate = item
+      if (typeof candidate.identifier !== 'string' || typeof candidate.url !== 'string' || typeof candidate.title !== 'string') return []
+      if (candidate.trackNum !== undefined && candidate.trackNum !== null && (!Number.isSafeInteger(candidate.trackNum) || Number(candidate.trackNum) < 0)) return []
+      if (candidate.date !== undefined && typeof candidate.date !== 'string') return []
+      if (candidate.venue !== undefined && typeof candidate.venue !== 'string') return []
+      if (candidate.addedAt !== undefined && (!Number.isSafeInteger(candidate.addedAt) || Number(candidate.addedAt) < 0)) return []
+      return [{
+        identifier: candidate.identifier,
+        url: candidate.url,
+        title: candidate.title,
+        ...(typeof candidate.trackNum === 'number' ? { trackNum: candidate.trackNum } : {}),
+        ...(typeof candidate.date === 'string' ? { date: candidate.date } : {}),
+        ...(typeof candidate.venue === 'string' ? { venue: candidate.venue } : {}),
+        ...(typeof candidate.addedAt === 'number' ? { addedAt: candidate.addedAt } : {})
+      }]
+    })
+  } catch { return [] }
 }
 
 export default function BuilderPage() {
@@ -26,7 +52,7 @@ export default function BuilderPage() {
       return
     }
     setItems(xs => xs.concat(
-      queued.map((t: any) => ({
+      queued.map(t => ({
         id: Math.random().toString(36).slice(2),
         title: t.title || t.url || 'Track',
         segue: false,

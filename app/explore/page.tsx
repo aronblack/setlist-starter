@@ -1,11 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import type { FormEvent } from 'react'
+import SongDiscovery from './song-discovery'
 import {
   appendUniqueRecordings,
   buildExploreSearchUrl,
-  getExploreItemTitle,
+  exploreModeFromParameter,
   getExploreRecordingHref,
   getSafeSearchError,
   isExploreSearchPayload,
@@ -16,7 +18,6 @@ import {
 } from './explore-search'
 import {
   Alert,
-  CardIdentifier,
   CardMetadata,
   CardTitle,
   ExploreForm,
@@ -63,6 +64,14 @@ async function requestExplorePage(filters: ExploreFilters, page: number, signal:
 }
 
 export default function ExplorePage() {
+  return <Suspense fallback={<ExploreShell><StatusText role='status'>Loading discovery...</StatusText></ExploreShell>}><ExploreContent /></Suspense>
+}
+
+function ExploreContent() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const mode = exploreModeFromParameter(searchParams.get('mode'))
+
   const [draft, setDraft] = useState<ExploreDraft>(EMPTY_DRAFT)
   const [submittedFilters, setSubmittedFilters] = useState<ExploreFilters>(EMPTY_FILTERS)
   const [items, setItems] = useState<ExploreItem[]>([])
@@ -211,6 +220,12 @@ export default function ExplorePage() {
         <h1>Explore recordings</h1>
       </ExploreHeader>
 
+      <FilterActions aria-label='Discovery mode'>
+        <FormButton type='button' $secondary={mode !== 'concerts'} aria-pressed={mode === 'concerts'} onClick={() => router.replace('/explore', { scroll: false })}>Concerts</FormButton>
+        <FormButton type='button' $secondary={mode !== 'songs'} aria-pressed={mode === 'songs'} onClick={() => router.replace('/explore?mode=songs', { scroll: false })}>Songs</FormButton>
+      </FilterActions>
+
+      {mode === 'songs' ? <SongDiscovery /> : <>
       <ExploreForm onSubmit={handleSubmit} noValidate aria-describedby={validation.error ? 'explore-validation' : undefined}>
         <FilterFieldset>
           <legend>Filter recordings</legend>
@@ -285,15 +300,17 @@ export default function ExplorePage() {
       <ResultList aria-label='Recording search results'>
         {items.map(item => {
           const showHref = getExploreRecordingHref(item)
-          const metadata = [item.date, item.venue, item.location, item.artist].filter((value): value is string => Boolean(value))
+          const date = formatExploreConcertDate(item.date)
+          const title = formatExploreConcertTitle(item)
+          const location = [item.venue, item.location].filter((value): value is string => Boolean(value)).join(' · ')
 
           return (
             <RecordingListItem key={item.identifier}>
               <RecordingCard href={showHref}>
-                <CardTitle>{getExploreItemTitle(item)}</CardTitle>
-                {metadata.length > 0 && <CardMetadata>{metadata.join(' | ')}</CardMetadata>}
-                {item.source && <CardMetadata>Source: {item.source}</CardMetadata>}
-                <CardIdentifier>Recording ID: {item.identifier}</CardIdentifier>
+                {date && <span className='concert-date'>{date}</span>}
+                <CardTitle>{title}</CardTitle>
+                {location && <CardMetadata>{location}</CardMetadata>}
+                {item.source && <details className='concert-source'><summary>Recording source</summary><CardMetadata>{item.source}</CardMetadata></details>}
               </RecordingCard>
             </RecordingListItem>
           )
@@ -309,6 +326,21 @@ export default function ExplorePage() {
           </FormButton>
         </LoadMoreRow>
       )}
+      </>}
     </ExploreShell>
   )
+}
+
+function formatExploreConcertDate(value: string | null): string | null {
+  const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/)
+  if (!match) return null
+  const date = new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00Z`)
+  if (!Number.isFinite(date.getTime())) return null
+  return new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date)
+}
+
+function formatExploreConcertTitle(item: { title: string | null; identifier: string; date: string | null; venue: string | null; location: string | null }): string {
+  const title = item.title?.trim() || item.identifier
+  if (!item.date && !item.venue) return title
+  return title.replace(/^Grateful\s+Dead\s+(?:Live\s+)?(?:at\s+)?/i, '').replace(/\s+(?:on|@)\s+\d{4}-\d{2}-\d{2}.*$/i, '') || item.venue || item.identifier
 }

@@ -119,7 +119,7 @@ export function descriptiveTrackIdentity(id: string): string {
   return `archive-sha256:${createHash('sha256').update(id, 'utf8').digest('hex')}`
 }
 
-export async function getArchiveItem(identifier: string | null, options?: { includeTrackIds?: boolean }): Promise<ArchiveItemResult> {
+export async function getArchiveItem(identifier: string | null, options?: { includeTrackIds?: boolean; signal?: AbortSignal; requireMatchingIdentifier?: boolean }): Promise<ArchiveItemResult> {
   if (identifier === null) {
     return { ok: false, ...failure(400, 'missing_id', 'An Archive identifier is required') }
   }
@@ -135,7 +135,10 @@ export async function getArchiveItem(identifier: string | null, options?: { incl
   }
 
   try {
-    const metadata = await createArchiveClient().getMetadata(safeIdentifier)
+    const metadata = await createArchiveClient().getMetadata(safeIdentifier, options?.signal)
+    if (options?.requireMatchingIdentifier && metadata.metadata.identifier !== safeIdentifier) {
+      return { ok: false, ...failure(502, 'invalid_archive_response', 'The Archive returned an invalid response') }
+    }
     const normalized = normalizeArchiveRecording(safeIdentifier, metadata)
     const recording = normalized.recording
 

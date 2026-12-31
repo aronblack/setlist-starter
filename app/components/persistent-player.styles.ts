@@ -49,7 +49,7 @@ export const Dock = styled.aside`
 
 export const DockInner = styled.div`
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) auto auto minmax(140px, 1fr) minmax(100px, 160px) auto;
+  grid-template-columns: 44px minmax(120px, 1fr) auto auto minmax(140px, 1fr) minmax(100px, 160px) auto;
   align-items: center;
   gap: 12px;
   max-width: 1500px;
@@ -134,11 +134,14 @@ export const Artwork = styled.svg`
 export const Metadata = styled.div`
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
+  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  align-items: center;
   overflow-wrap: anywhere;
-  strong { font: 600 17px/1.2 Georgia, serif; }
-  span { color: #34382D; font-size: 12px; }
+  .player-thumbnail { grid-row: 1 / 3; width: 44px; height: 44px; border: 1px solid #075054; }
+  strong { grid-column: 2; font: 600 17px/1.2 Georgia, serif; }
+  span { grid-column: 2; color: #34382D; font-size: 12px; }
   ${Dock} & {
     strong, span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   }

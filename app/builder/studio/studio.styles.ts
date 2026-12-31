@@ -32,15 +32,13 @@ export const Heading = styled.h1`
 `
 
 export const DraftHeader = styled.header`
-  display: flex;
-  justify-content: space-between;
-  align-items: end;
-  gap: 24px;
-  border-top: 4px solid var(--gold);
-  padding: 26px 0 32px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 150px; align-items: center;
+  gap: 24px; border-top: 4px solid var(--gold); padding: 26px 0 32px;
   p:not(${Label}) { margin: 12px 0 0; line-height: 1.5; }
   a { flex-shrink: 0; padding: 10px 0; }
-  @media (max-width: 650px) { display: block; a { display: inline-block; margin-top: 12px; } }
+  .studio-artwork { width: 150px; aspect-ratio: 1; display: grid; place-items: center; border: 1px solid var(--teal); background: #e5d7af; box-shadow: 5px 5px 0 #b85a38; color: var(--teal); }
+  .studio-artwork span { font: 700 1.15rem/1.1 Georgia, serif; text-align: center; letter-spacing: .08em; }
+  @media (max-width: 650px) { grid-template-columns: minmax(0, 1fr) 92px; .studio-artwork { width: 92px; } }
 `
 
 export const Summary = styled.section`
@@ -57,8 +55,8 @@ export const Summary = styled.section`
 `
 
 export const TitleInput = styled.input`
-  width: 100%; min-height: 42px; border: 1px solid #aaa98e; border-radius: 2px;
-  padding: 8px 10px; background: #fffdf5; color: var(--ink); font: 600 1rem Georgia, serif;
+  width: 100%; min-height: 52px; border: 0; border-bottom: 2px solid var(--teal); border-radius: 0;
+  padding: 8px 0; background: transparent; color: var(--ink); font: 400 1.8rem Georgia, serif;
 `
 
 export const Button = styled.button<{ $secondary?: boolean }>`
@@ -69,7 +67,8 @@ export const Button = styled.button<{ $secondary?: boolean }>`
 `
 
 export const Notice = styled.p`
-  margin: 12px 0; color: #4c5342; font-size: 0.86rem; line-height: 1.45;
+  margin: 8px 0; color: #4c5342; font-size: 0.82rem; line-height: 1.45;
+  &.save-status { min-height: 18px; color: #59604f; font-size: 0.76rem; }
 `
 
 export const SectionBlock = styled.section`
@@ -85,14 +84,16 @@ export const SectionHeader = styled.header`
 `
 
 export const Empty = styled.p`
-  margin: 0; border-bottom: 1px solid #c9c7af; padding: 20px 0; color: #59604f; font-size: 0.9rem;
+  margin: 0; min-height: 82px; display: flex; align-items: center; justify-content: center;
+  border: 1px dashed #9b9d80; padding: 20px; color: #59604f; background: rgb(121 131 75 / 5%); text-align: center;
 `
 
 export const Item = styled.li`
-  display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto auto; align-items: center; gap: 12px;
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 44px; align-items: center; gap: 12px;
   border-bottom: 1px solid #c9c7af; padding: 14px 0;
+  .drag-handle { min-height: 44px; display: grid; place-items: center; color: #79834b; font-size: 1.25rem; cursor: grab; }
   > span { color: #5b6547; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
-  @media (max-width: 800px) { grid-template-columns: 2rem minmax(0, 1fr) auto; }
+  @media (max-width: 800px) { grid-template-columns: 44px minmax(0, 1fr) 44px; }
 `
 
 export const ItemInfo = styled.div`
@@ -102,14 +103,20 @@ export const ItemInfo = styled.div`
 `
 
 export const ItemActions = styled.div`
-  display: flex; flex-wrap: wrap; gap: 4px;
-  button, select { min-height: 44px; border: 1px solid #aaa98e; border-radius: 3px; background: #fffdf5; color: var(--teal); }
-  button { min-width: 44px; font-size: 1.1rem; cursor: pointer; }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
-  select { max-width: 120px; padding: 5px; }
-  @media (max-width: 800px) { grid-column: 2 / -1; }
+  position: relative;
+  .track-menu { position: relative; }
+  .track-menu summary { min-width: 44px; min-height: 44px; display: grid; place-items: center; border: 1px solid #aaa98e; border-radius: 3px; background: #fffdf5; color: var(--teal); cursor: pointer; list-style: none; }
+  .track-menu summary::-webkit-details-marker { display: none; }
+  .track-menu > div { position: absolute; right: 0; z-index: 20; width: 190px; display: grid; gap: 4px; padding: 8px; border: 1px solid #aaa98e; background: #fffdf5; box-shadow: 0 8px 18px #34382d22; }
+  .track-menu button, .track-menu select { min-height: 44px; width: 100%; border: 0; border-radius: 2px; background: transparent; color: var(--teal); text-align: left; padding: 8px; }
+  .track-menu button:hover { background: #e8e8d7; }
+  .track-menu label { display: grid; gap: 4px; color: #536039; font-size: 0.75rem; }
+  .track-menu .remove-track { color: #9a382a; }
 `
 
 export const Actions = styled.div`
   display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 30px;
+  .studio-utilities { color: #59604f; }
+  .studio-utilities summary { min-height: 44px; cursor: pointer; color: var(--teal); font-weight: 700; }
+  .studio-utilities > div { display: flex; gap: 8px; padding-top: 8px; }
 `

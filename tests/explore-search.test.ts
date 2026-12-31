@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   appendUniqueRecordings,
   buildExploreSearchUrl,
+  exploreModeFromParameter,
   getExploreItemTitle,
   getExploreRecordingHref,
   getSafeSearchError,
@@ -28,6 +29,13 @@ function recording(identifier: string, title: string | null = identifier): Explo
 const emptyDraft: ExploreDraft = { q: '', year: '', date: '' }
 
 describe('Explore search helpers', () => {
+  it('opens the requested discovery mode from the URL parameter', () => {
+    expect(exploreModeFromParameter('songs')).toBe('songs')
+    expect(exploreModeFromParameter('concerts')).toBe('concerts')
+    expect(exploreModeFromParameter(null)).toBe('concerts')
+    expect(exploreModeFromParameter('unknown')).toBe('concerts')
+  })
+
   it('normalizes query and filters while allowing browse and date-only searches', () => {
     expect(normalizeExploreFilters(emptyDraft)).toEqual({
       filters: { q: null, year: null, date: null },

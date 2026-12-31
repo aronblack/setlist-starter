@@ -107,6 +107,18 @@ describe('Archive client requests', () => {
     expect(url.searchParams.get('rows')).toBe('50')
   })
 
+  it('uses a description hint and bounded year range only when requested', async () => {
+    const fetch = mockFetch(response({ response: { numFound: 0, start: 0, docs: [] } }))
+    const client = createArchiveClient({ fetch })
+    await client.search({ query: 'Dark Star', year: '1972', yearEnd: '1977', includeDescription: true, rows: 8 })
+    const query = getUrl(fetch.mock.calls[0][0]).searchParams.get('q') ?? ''
+    expect(query).toContain('description:"Dark Star"')
+    expect(query).toContain('1972-01-01')
+    expect(query).toContain('1977-12-31')
+    await expect(client.search({ year: '1977', yearEnd: '1972' })).rejects.toBeInstanceOf(ArchiveInputError)
+    await expect(client.search({ yearEnd: '1977' })).rejects.toBeInstanceOf(ArchiveInputError)
+  })
+
   it('uses the fixed metadata path and preserves raw fields', async () => {
     const fetch = mockFetch(response(metadataResponse))
     const client = createArchiveClient({ fetch })

@@ -220,15 +220,24 @@ export default async function ShowPage({
   return (
     <ShowShell>
       <RecordingHeader>
-        <StateEyebrow>Grateful Dead archive</StateEyebrow>
-        <RecordingTitle>{recording.title ?? 'Recording'}</RecordingTitle>
-        {recording.artist && <RecordingArtist>{recording.artist}</RecordingArtist>}
-        <ConcertByline>
-          {recording.date && <time dateTime={recording.date}>{formatConcertDate(recording.date)}</time>}
-          {recording.venue && <span>{recording.venue}</span>}
-          {recording.location && <span>{recording.location}</span>}
-        </ConcertByline>
-        <RecordingInfoDisclosure recording={recording} />
+        <div>
+          <StateEyebrow>Grateful Dead archive</StateEyebrow>
+          <RecordingTitle>{recording.title ?? 'Recording'}</RecordingTitle>
+          {recording.artist && <RecordingArtist>{recording.artist}</RecordingArtist>}
+          <ConcertByline>
+            {recording.date && <time dateTime={recording.date}>{formatConcertDate(recording.date)}</time>}
+            {recording.venue && <span>{recording.venue}</span>}
+            {recording.location && <span>{recording.location}</span>}
+          </ConcertByline>
+          <RecordingInfoDisclosure recording={recording} />
+        </div>
+        <div className='recording-landscape' aria-hidden='true'>
+          <span className='landscape-sun' />
+          <span className='landscape-ridge landscape-ridge-back' />
+          <span className='landscape-ridge landscape-ridge-middle' />
+          <span className='landscape-ridge landscape-ridge-front' />
+          <span className='landscape-river' />
+        </div>
       </RecordingHeader>
 
       <TrackSection aria-labelledby="track-heading">

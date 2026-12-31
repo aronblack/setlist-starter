@@ -30,6 +30,7 @@ export default function StudioPage() {
   const pendingWritesRef = useRef(0)
   const loadingQueueRef = useRef(false)
   const rowRefs = useRef(new Map<string, HTMLLIElement>())
+  const focusHandled = useRef(false)
   const origin = useRef({})
   const dragging = useRef<string | null>(null)
   const lifetime = useRef<AbortController | null>(null)
@@ -75,10 +76,10 @@ export default function StudioPage() {
   }, [])
 
   useEffect(() => {
-    if (!focusTarget) return
+    if (!focusTarget || focusHandled.current) return
     if (focusTarget === 'title') titleRef.current?.focus()
     else (rowRefs.current.get(focusTarget)?.querySelector('select') ?? titleRef.current)?.focus()
-    setFocusTarget(null)
+    focusHandled.current = true
   }, [draft, focusTarget])
 
   const update = async (change: (current: Draft) => Draft, feedback?: (next: Draft) => { message: string; focus: string }) => {
@@ -90,7 +91,10 @@ export default function StudioPage() {
       draftRef.current = next
       setDraft(next)
       const result = feedback?.(next)
-      if (result) setFocusTarget(result.focus)
+      if (result) {
+        focusHandled.current = false
+        setFocusTarget(result.focus)
+      }
       setMessage(result?.message ?? 'Saved on this device')
       window.dispatchEvent(new CustomEvent(DRAFT_CHANGED_EVENT, { detail: origin.current }))
       return true
@@ -148,8 +152,21 @@ export default function StudioPage() {
   const addTones = () => {
     update(current => ({
       ...current,
-      items: [...current.items, ...createDevToneQueue().map(({ entryId: _entryId, ...identity }) => ({
-        id: makeId(), section: 'Set One' as const, title: identity.title, segue: false, identity, legacy: false
+      items: [...current.items, ...createDevToneQueue().map(entry => ({
+        id: makeId(),
+        section: 'Set One' as const,
+        title: entry.title,
+        segue: false,
+        identity: {
+          recordingId: entry.recordingId,
+          trackId: entry.trackId,
+          title: entry.title,
+          date: entry.date,
+          venue: entry.venue,
+          durationSeconds: entry.durationSeconds,
+          sourceType: entry.sourceType
+        },
+        legacy: false
       }))]
     }))
   }
@@ -183,6 +200,7 @@ export default function StudioPage() {
           <Heading>Make your own show.</Heading>
           <p>Gather performances from the Archive and arrange them your way.</p>
         </div>
+        <div className='studio-artwork' aria-label='Setlist artwork placeholder' role='img'><span>YOUR<br />SHOW</span></div>
         <Link href='/explore'>Explore recordings <span aria-hidden='true'>→</span></Link>
       </DraftHeader>
 
@@ -205,8 +223,8 @@ export default function StudioPage() {
         <div><Label>TOTAL TIME</Label><strong>{durationSummary(draft.items)}</strong></div>
         <Button type='button' onClick={() => void loadQueue()} disabled={!ready || blocked || loadingQueue || pendingWrites > 0 || runtime !== 'ready' || !draft.items.length}>Load into player</Button>
       </Summary>
-      <Notice role='status' aria-live='polite'>{message}</Notice>
-      <Notice>Archive listening rights are not yet verified. Loading a track does not authorize playback.</Notice>
+      <Notice role='status' aria-live='polite' className='save-status'>{message}</Notice>
+      <Notice>Playback availability depends on the source track and current Archive access. Use the player controls to check actual playback.</Notice>
       <Notice>Use the player in one tab at a time. Player changes in another tab can overwrite the saved player queue; your draft remains separate.</Notice>
 
       {SECTIONS.map((section, sectionIndex) => {
@@ -222,7 +240,7 @@ export default function StudioPage() {
               <div><Label>PART {String(sectionIndex + 1).padStart(2, '0')}</Label><h2>{section}</h2></div>
               <span>{entries.length} {entries.length === 1 ? 'track' : 'tracks'} / {durationSummary(entries)}</span>
             </SectionHeader>
-            {entries.length === 0 ? <Empty>No tracks in this section.</Empty> : (
+            {entries.length === 0 ? <Empty>Drop tracks here for {section === 'Set One' ? 'Set One' : section}</Empty> : (
               <ol>
                 {entries.map((item, index) => (
                   <Item key={item.id} ref={element => { if (element) rowRefs.current.set(item.id, element); else rowRefs.current.delete(item.id) }} draggable={!blocked && !loadingQueue} onDragStart={() => { dragging.current = item.id }} onDragEnd={() => { dragging.current = null }} onDragOver={event => event.preventDefault()} onDrop={event => {
@@ -232,25 +250,27 @@ export default function StudioPage() {
                     dragging.current = null
                     if (id) update(current => moveItem(current, id, section, item.id))
                   }}>
-                    <span aria-hidden='true'>{String(index + 1).padStart(2, '0')}</span>
+                    <span className='drag-handle' aria-label={`Drag ${item.title}`} title='Drag to reorder' aria-hidden='true'>⠿</span>
                     <ItemInfo>
                       <strong>{item.title}</strong>
                       <small>{item.legacy ? [item.legacyContext?.date, item.legacyContext?.venue, 'Legacy entry: re-add from recording to play'].filter(Boolean).join(' / ') : [item.identity?.date, item.identity?.venue, item.identity?.sourceType].filter(Boolean).join(' / ') || 'Recording details not listed'}{item.segue ? ' / Segue' : ''}</small>
                     </ItemInfo>
                     <span>{formatDuration(item.identity?.durationSeconds ?? null)}</span>
                     <ItemActions>
-                      <button type='button' title='Move up' aria-label={`Move ${item.title} up`} disabled={blocked || loadingQueue || index === 0} onClick={() => move(item, -1)}>↑</button>
-                      <button type='button' title='Move down' aria-label={`Move ${item.title} down`} disabled={blocked || loadingQueue || index === entries.length - 1} onClick={() => move(item, 1)}>↓</button>
-                      <label><span className='sr-only'>Move {item.title} to section</span><select value={section} disabled={blocked || loadingQueue} onChange={event => { const destination = event.target.value as Section; void update(current => moveItem(current, item.id, destination), next => positionFeedback(next, item.id)) }}>{SECTIONS.map(option => <option key={option}>{option}</option>)}</select></label>
-                      <button type='button' title='Toggle segue' aria-label={`Toggle segue for ${item.title}`} aria-pressed={item.segue} disabled={blocked || loadingQueue} onClick={() => update(current => ({ ...current, items: current.items.map(entry => entry.id === item.id ? { ...entry, segue: !entry.segue } : entry) }))}>→</button>
-                      <button type='button' title='Duplicate' aria-label={`Duplicate ${item.title}`} disabled={blocked || loadingQueue} onClick={() => update(current => duplicateItem(current, item.id, makeId()))}>⧉</button>
-                      <button type='button' title='Remove' aria-label={`Remove ${item.title}`} disabled={blocked || loadingQueue} onClick={() => {
-                        let feedback = { message: 'Track is no longer in the draft.', focus: 'title' }
-                        void update(current => {
-                          feedback = removalFeedback(current, item.id)
-                          return removeItem(current, item.id)
-                        }, () => feedback)
-                      }}>×</button>
+                      <details className='track-menu'><summary aria-label={`Actions for ${item.title}`}>•••</summary><div>
+                        <button type='button' disabled={blocked || loadingQueue || index === 0} onClick={() => move(item, -1)}>Move up</button>
+                        <button type='button' disabled={blocked || loadingQueue || index === entries.length - 1} onClick={() => move(item, 1)}>Move down</button>
+                        <label><span>Move to section</span><select value={section} disabled={blocked || loadingQueue} onChange={event => { const destination = event.target.value as Section; void update(current => moveItem(current, item.id, destination), next => positionFeedback(next, item.id)) }}>{SECTIONS.map(option => <option key={option}>{option}</option>)}</select></label>
+                        <button type='button' aria-pressed={item.segue} disabled={blocked || loadingQueue} onClick={() => update(current => ({ ...current, items: current.items.map(entry => entry.id === item.id ? { ...entry, segue: !entry.segue } : entry) }))}>{item.segue ? 'Remove segue' : 'Add segue'}</button>
+                        <button type='button' disabled={blocked || loadingQueue} onClick={() => update(current => duplicateItem(current, item.id, makeId()))}>Duplicate</button>
+                        <button type='button' className='remove-track' disabled={blocked || loadingQueue} onClick={() => {
+                          let feedback = { message: 'Track is no longer in the draft.', focus: 'title' }
+                          void update(current => {
+                            feedback = removalFeedback(current, item.id)
+                            return removeItem(current, item.id)
+                          }, () => feedback)
+                        }}>Remove</button>
+                      </div></details>
                     </ItemActions>
                   </Item>
                 ))}
@@ -261,8 +281,10 @@ export default function StudioPage() {
       })}
       <Actions>
         <Link href='/explore'>Find recordings</Link>
-        <Button type='button' $secondary disabled={!ready || blocked || loadingQueue} onClick={importLegacyQueue}>Import legacy playlist</Button>
-        {process.env.NODE_ENV === 'development' && <Button type='button' $secondary disabled={!ready || blocked || loadingQueue} onClick={addTones}>Add synthetic test tones</Button>}
+        <details className='studio-utilities'><summary>Utility tools</summary><div>
+          <Button type='button' $secondary disabled={!ready || blocked || loadingQueue} onClick={importLegacyQueue}>Import legacy playlist</Button>
+          {process.env.NODE_ENV === 'development' && <Button type='button' $secondary disabled={!ready || blocked || loadingQueue} onClick={addTones}>Add synthetic test tones</Button>}
+        </div></details>
       </Actions>
     </Shell>
   )

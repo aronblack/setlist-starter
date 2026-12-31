@@ -38,7 +38,7 @@ export default function DevPlaybackHarness() {
 
   return (
     <aside style={{ margin: 16, width: 'min(420px, calc(100% - 32px))' }}>
-      <details style={{ padding: 12, border: '1px solid #777', borderRadius: 6, background: '#111', color: '#fff', boxShadow: '0 4px 20px #0008' }}>
+      <details style={{ padding: 12, border: '1px solid #bcbca2', borderRadius: 6, background: '#f7f1df', color: '#34382d', boxShadow: '0 4px 20px #34382d22' }}>
         <summary style={{ cursor: 'pointer', fontWeight: 700 }}>Development playback harness</summary>
         <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
           <div role="status" aria-live="polite">Status: {state.status}{state.error ? `: ${state.error}` : ''}</div>

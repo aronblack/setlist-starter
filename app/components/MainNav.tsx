@@ -2,60 +2,36 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
+import { useState } from 'react'
 import AuthButton from '@/app/components/AuthButton'
 
-function NavLink(props: { href: string; label: string }) {
+function NavLink({ href, label, onNavigate }: { href: string; label: string; onNavigate: () => void }) {
   const pathname = usePathname()
-  const active = pathname === props.href || pathname.startsWith(props.href + '/')
-  return (
-    <Link
-      href={props.href}
-      style={{
-        padding: '8px 10px',
-        borderRadius: 6,
-        textDecoration: 'none',
-        color: active ? '#111' : '#333',
-        background: active ? 'rgba(0,0,0,0.06)' : 'transparent',
-        fontWeight: active ? 600 : 500,
-      }}
-    >
-      {props.label}
-    </Link>
-  )
+  const active = pathname === href || pathname.startsWith(href + '/')
+  return <Link className='site-nav-link' href={href} aria-current={active ? 'page' : undefined} onClick={onNavigate}>{label}</Link>
 }
 
-export default function MainNav() {
+function Navigation() {
+  const [open, setOpen] = useState(false)
+  const close = () => setOpen(false)
   return (
-    <header
-      style={{
-        position: 'sticky',
-        top: 0,
-        zIndex: 50,
-        background: 'white',
-        borderBottom: '1px solid #e5e7eb',
-      }}
-    >
-      <nav
-        className="container"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          padding: '10px 0',
-        }}
-      >
-        <Link href="/" style={{ fontWeight: 700, textDecoration: 'none', color: '#111' }}>
-          GD Setlists
-        </Link>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <NavLink href="/explore" label="Explore" />
-          <NavLink href="/builder/studio" label="Builder" />
-          <NavLink href="/setlists" label="Setlists" />
-          <NavLink href="/profile" label="Profile" />
+    <header className='site-header'>
+      <nav className='site-nav' aria-label='Main navigation'>
+        <Link href='/' className='site-brand' onClick={close}><span>GRATEFUL DEAD</span><strong>Setlist Builder</strong></Link>
+        <button className='site-menu-toggle' type='button' aria-expanded={open} aria-controls='site-links' onClick={() => setOpen(!open)}>Menu</button>
+        <div id='site-links' className='site-nav-links' data-open={open}>
+          <NavLink href='/explore' label='Explore' onNavigate={close} />
+          <NavLink href='/builder/studio' label='Studio' onNavigate={close} />
+          <NavLink href='/setlists' label='My Setlists' onNavigate={close} />
+          <NavLink href='/profile' label='Profile' onNavigate={close} />
           <AuthButton />
         </div>
       </nav>
     </header>
   )
+}
+
+export default function MainNav() {
+  const pathname = usePathname()
+  return <Navigation key={pathname} />
 }
