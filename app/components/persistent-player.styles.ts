@@ -139,7 +139,8 @@ export const Metadata = styled.div`
   column-gap: 8px;
   align-items: center;
   overflow-wrap: anywhere;
-  .player-thumbnail { grid-row: 1 / 3; width: 44px; height: 44px; border: 1px solid #075054; }
+  .player-thumbnail { grid-row: 1 / 3; width: 44px; height: 44px; border: 1px solid #075054; box-shadow: 2px 2px 0 #b85a38; }
+  .expanded-player-artwork { width: min(220px, 55vw); margin: 4px auto 8px; }
   strong { grid-column: 2; font: 600 17px/1.2 Georgia, serif; }
   span { grid-column: 2; color: #34382D; font-size: 12px; }
   ${Dock} & {

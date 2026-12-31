@@ -14,15 +14,20 @@ const Actions = styled.div`
 
   button {
     min-height: 44px;
-    min-width: 44px;
     border: 1px solid #075054;
     border-radius: 3px;
     padding: 4px 10px;
     background: transparent;
     color: #075054;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    font-weight: 700;
     cursor: pointer;
   }
-  button:first-child:not([aria-label*='Play all']) { border-radius: 50%; font-size: 1rem; }
+  button:first-child:not([aria-label*='Play all']) { width: 44px; min-width: 44px; border: 0; border-radius: 50%; background: #075054; color: #f7f1df; padding: 0; }
+  button:first-child[aria-label*='Play all'] { background: #075054; color: #f7f1df; }
   button:disabled { opacity: 0.55; cursor: default; }
   span { color: #34382d; font-size: 0.75rem; }
 `
@@ -94,11 +99,15 @@ export default function ArchivePlaybackActions({ recording, tracks, all = false 
   }
 
   const title = tracks[0]?.title ?? 'track'
+  const playIcon = <svg viewBox='0 0 24 24' width='18' height='18' aria-hidden='true' fill='currentColor'><path d='M8 5l11 7-11 7z' /></svg>
+  const queueIcon = <svg viewBox='0 0 24 24' width='18' height='18' aria-hidden='true' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round'><path d='M4 6h10M4 11h10M4 16h7M18 13v7M14.5 16.5h7' /></svg>
   return <Actions>
-    <button type='button' disabled={pending || runtime !== 'ready' || !tracks.some(track => track.id)} onClick={() => { void run('play') }} aria-label={all ? 'Play all tracks' : `Play ${title}`}>
-      {all ? 'Play All' : '▶'}
+    <button type='button' disabled={pending || runtime !== 'ready' || !tracks.some(track => track.id)} onClick={() => { void run('play') }} aria-label={all ? 'Play all tracks' : `Play ${title}`} title={all ? 'Play all tracks' : `Play ${title}`}>
+      {playIcon}{all && <span>Play All</span>}
     </button>
-    {!all && <button type='button' disabled={pending || runtime !== 'ready' || !tracks[0]?.id} onClick={() => { void run('queue') }} aria-label={`Add ${title} to queue`}>＋</button>}
+    {!all && <button type='button' disabled={pending || runtime !== 'ready' || !tracks[0]?.id} onClick={() => { void run('queue') }} aria-label={`Add ${title} to queue`} title={`Queue ${title}`}>
+      {queueIcon}<span>Queue</span>
+    </button>}
     {pending && <button type='button' onClick={() => {
       cancelArchivePlaybackAction(controller, abort.current, playbackIntent.current)
     }}>Cancel</button>}

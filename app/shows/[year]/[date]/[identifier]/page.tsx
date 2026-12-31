@@ -53,7 +53,7 @@ function availabilityCopy(availability: ArchiveItemAvailability) {
     case 'ambiguous':
       return 'The Archive metadata does not establish access status. Details and track descriptions are withheld.'
     case 'stream_only':
-      return 'This item is marked stream-only. That does not verify listening availability or authorize playback.'
+      return 'This recording may be available to stream. Playback availability is confirmed only when the player starts.'
     case 'no_compatible_audio':
       return 'No compatible audio tracks are listed. Listening availability and recording rights have not been verified.'
     case 'unverified':

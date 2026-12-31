@@ -50,7 +50,7 @@ describe('Archive show page', () => {
 
     expect(html).toMatch(/<h1[^>]*>Grateful Dead Live at Barton Hall on 1977-05-08<\/h1>/)
     expect(html).toContain('Stream-only status')
-    expect(html).toContain('does not verify listening availability or authorize playback.')
+    expect(html).toContain('Playback availability is confirmed only when the player starts.')
     expect(html).toContain('<details')
     expect(html).toMatch(/<summary[^>]*>Recording info<\/summary>/)
     expect(html).toContain('Archive item identifier')
@@ -61,6 +61,8 @@ describe('Archive show page', () => {
     expect(html).toContain('aria-label="Play Minglewood Blues"')
     expect(html).toContain('aria-label="Play all tracks"')
     expect(html).toContain('aria-label="Add Minglewood Blues to queue"')
+    expect(html).toContain('Queue')
+    expect(html).toContain('Add to setlist')
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
     expect((html.match(/<li/g) ?? []).length).toBe(22)
     expect(html).not.toContain('<dt>Date</dt>')

@@ -3,6 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import HomePage from '../app/page'
 import SetlistsPage from '../app/setlists/page'
 
+vi.mock('../app/components/PlaybackProvider', () => ({
+  usePlaybackController: () => ({ replace: vi.fn(), play: vi.fn() }),
+  usePlaybackRuntimeStatus: () => 'ready'
+}))
+
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), forward: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() })
 }))

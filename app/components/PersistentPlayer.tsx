@@ -5,7 +5,9 @@ import type { PlaybackQueueEntry, PlaybackState } from '@/lib/player/types'
 import { isDevToneEntry } from '@/lib/player/dev-tones'
 import { isArchiveEntry } from '@/lib/player/archive-source'
 import { usePlaybackController, usePlaybackRuntimeStatus, usePlaybackSelector } from './PlaybackProvider'
-import { Artwork, Controls, Dock, DockInner, GlobalSpace, Heading, IconButton, Metadata, Panel, PanelContent, Progress, Queue, QueueRow, Sheet, Status, Volume } from './persistent-player.styles'
+import { Controls, Dock, DockInner, GlobalSpace, Heading, IconButton, Metadata, Panel, PanelContent, Progress, Queue, QueueRow, Sheet, Status, Volume } from './persistent-player.styles'
+import { getServerPlayerArtworkSnapshot, refreshPlayerArtworkSnapshot, subscribePlayerArtwork } from '@/lib/builder/player-artwork'
+import AlbumCover from './AlbumCover'
 
 const selectQueue = (state: PlaybackState) => state.queue
 const selectActive = (state: PlaybackState) => state.activeEntryId
@@ -25,6 +27,8 @@ function subscribeMobile(listener: () => void) {
 function getMobile() { return window.matchMedia('(max-width: 767px)').matches }
 function getServerMobile() { return false }
 
+function getPlayerArtwork() { return refreshPlayerArtworkSnapshot(window.localStorage) }
+
 function formatTime(seconds: number) {
   const whole = Math.max(0, Math.floor(seconds))
   const hours = Math.floor(whole / 3600)
@@ -43,24 +47,6 @@ function spokenTime(seconds: number) {
 
 export function queueEntryLabel(entry: PlaybackQueueEntry, index: number, total: number) {
   return [entry.title, `position ${index + 1} of ${total}`, entry.date, entry.venue].filter(Boolean).join(', ')
-}
-
-function Landscape() {
-  return (
-    <Artwork viewBox="0 0 600 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <rect width="600" height="180" fill="#F7F1DF" />
-      <path d="M322 12 V23 M276 20 L287 34 M368 20 L357 34 M257 53 L276 58 M387 53 L368 58" fill="none" stroke="#B85A38" strokeWidth="3" strokeLinecap="round" />
-      <circle cx="322" cy="72" r="37" fill="#E8B75A" />
-      <path d="M0 94 Q90 32 179 98 Q246 47 322 105 Q408 39 500 95 Q555 61 600 79 V180 H0Z" fill="#79834B" />
-      <path d="M0 128 Q92 65 193 122 Q284 80 372 122 Q479 59 600 119 V180 H0Z" fill="#357D80" />
-      <path d="M0 124 Q76 82 137 105 M202 111 Q275 80 336 111 M400 102 Q487 67 560 101" fill="none" stroke="#F7F1DF" strokeWidth="1.5" opacity=".55" />
-      <path d="M0 145 Q112 107 209 148 Q304 100 407 146 Q502 108 600 139 V180 H0Z" fill="#075054" />
-      <path d="M364 116 C292 127 413 136 329 146 C241 158 340 164 390 180 H277 C245 168 203 158 282 145 C351 134 286 125 348 116Z" fill="#E8B75A" />
-      <path d="M90 164 l12 -4 m8 9 l14 -4 m324 -3 l12 -4 m8 9 l14 -4 M305 155 q12 -3 24 -3" fill="none" stroke="#F7F1DF" strokeWidth="1.5" opacity=".7" strokeLinecap="round" />
-      <path d="M36 180 Q43 149 53 131 M53 157 Q33 153 29 141 M49 169 Q67 158 71 145 M548 180 Q543 151 530 135 M540 160 Q560 152 565 140 M544 171 Q524 161 516 150" fill="none" stroke="#D6A83B" strokeWidth="4" strokeLinecap="round" />
-      <circle cx="29" cy="140" r="5" fill="#B85A38" /><circle cx="565" cy="139" r="5" fill="#B85A38" />
-    </Artwork>
-  )
 }
 
 function Transport() {
@@ -106,7 +92,7 @@ function VolumeControl() {
   const runtime = usePlaybackRuntimeStatus()
   return (
     <Volume>
-      <IconButton type="button" title={muted ? 'Unmute' : 'Mute'} aria-label={muted ? 'Unmute' : 'Mute'} disabled={runtime !== 'ready'} onClick={() => controller.setMuted(!muted)}>{muted ? '\u{1F507}' : '\u{1F50A}'}</IconButton>
+      <IconButton type="button" title={muted ? 'Unmute' : 'Mute'} aria-label={muted ? 'Unmute' : 'Mute'} disabled={runtime !== 'ready'} onClick={() => controller.setMuted(!muted)}><svg viewBox='0 0 24 24' width='18' height='18' aria-hidden='true' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round'>{muted ? <><path d='M11 5l-5 4H3v6h3l5 4z'/><path d='M16 9l5 6M21 9l-5 6'/></> : <><path d='M11 5l-5 4H3v6h3l5 4z'/><path d='M15 9a4 4 0 010 6M18 6a8 8 0 010 12'/></>}</svg></IconButton>
       <input type="range" aria-label="Playback volume" aria-valuetext={`${Math.round(volume * 100)} percent${muted ? ', muted' : ''}`} min="0" max="1" step="0.01" value={volume} disabled={runtime !== 'ready'} onChange={event => controller.setVolume(Number(event.currentTarget.value))} />
     </Volume>
   )
@@ -116,9 +102,11 @@ function NowPlaying() {
   const queue = usePlaybackSelector(selectQueue)
   const active = usePlaybackSelector(selectActive)
   const entry = queue.find(item => item.entryId === active)
+  const artwork = useSyncExternalStore(subscribePlayerArtwork, getPlayerArtwork, getServerPlayerArtworkSnapshot)
   return <Metadata>
-    {entry && <svg className='player-thumbnail' viewBox='0 0 64 64' aria-hidden='true'><rect width='64' height='64' fill='#F7F1DF'/><circle cx='46' cy='18' r='9' fill='#D6A83B'/><path d='M0 38 Q16 22 32 38T64 34V64H0Z' fill='#79834B'/><path d='M0 48 Q18 34 36 48T64 44V64H0Z' fill='#075054'/><path d='M38 64c-12-8 13-13 2-21 10 7 19 12 7 21z' fill='#357D80'/></svg>}
-    <strong>{entry?.title ?? 'Queue is empty'}</strong>{entry && (entry.date || entry.venue) && <span>{[entry.date, entry.venue].filter(Boolean).join(' | ')}</span>}
+    {entry && <AlbumCover className='player-thumbnail' title={entry.title} artwork={artwork} label={`${entry.title} setlist artwork`} />}
+    <strong>{entry?.title ?? 'Queue is empty'}</strong>
+    {entry && (entry.date || entry.venue) && <span>{[entry.date, entry.venue].filter(Boolean).join(' · ')}</span>}
   </Metadata>
 }
 
@@ -134,6 +122,21 @@ export function PlaybackStatus({ live = true }: { live?: boolean }) {
   return <Status role={live ? 'status' : undefined} aria-live={live ? 'polite' : undefined}>{label}</Status>
 }
 
+function TransportIcon({ name }: { name: 'previous' | 'play' | 'pause' | 'next' | 'up' | 'down' | 'remove' | 'close' | 'open' }) {
+  const paths = {
+    previous: <path d='M6 5v14M18 6l-9 6 9 6z' />,
+    play: <path d='M8 5l11 7-11 7z' />,
+    pause: <path d='M7 5h4v14H7zm6 0h4v14h-4z' />,
+    next: <path d='M18 5v14M6 6l9 6-9 6z' />,
+    up: <path d='M12 18V6m-6 6 6-6 6 6' />,
+    down: <path d='M12 6v12m-6-6 6 6 6-6' />,
+    remove: <path d='M6 6l12 12M18 6L6 18' />,
+    close: <path d='M6 14l6-6 6 6' />,
+    open: <path d='M6 10l6 6 6-6' />
+  }
+  return <svg viewBox='0 0 24 24' width='18' height='18' aria-hidden='true' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round'>{paths[name]}</svg>
+}
+
 export function ExpandedContent({ close, liveStatus = true }: { close: () => void, liveStatus?: boolean }) {
   const controller = usePlaybackController()
   const queue = usePlaybackSelector(selectQueue)
@@ -143,6 +146,7 @@ export function ExpandedContent({ close, liveStatus = true }: { close: () => voi
   const closeRef = useRef<HTMLButtonElement>(null)
   const pendingFocus = useRef<{ entryId: string | null, control: string } | null>(null)
   const [announcement, setAnnouncement] = useState('')
+  const playerArtwork = useSyncExternalStore(subscribePlayerArtwork, getPlayerArtwork, getServerPlayerArtworkSnapshot)
   useLayoutEffect(() => {
     const pending = pendingFocus.current
     if (!pending) return
@@ -173,7 +177,7 @@ export function ExpandedContent({ close, liveStatus = true }: { close: () => voi
   return (
     <PanelContent>
       <Heading><div><span>NOW PLAYING</span><h2 id="player-heading">The listening room</h2></div><IconButton ref={closeRef} type="button" aria-label="Close player" title="Close player" onClick={close}><TransportIcon name='remove' /></IconButton></Heading>
-      <Landscape />
+      <AlbumCover className='expanded-player-artwork' title={queue.find(entry => entry.entryId === active)?.title ?? 'Listening Room'} artwork={playerArtwork} />
       <NowPlaying />
       <PlaybackStatus live={liveStatus} />
       <Timeline />
@@ -196,19 +200,66 @@ export function ExpandedContent({ close, liveStatus = true }: { close: () => voi
   )
 }
 
-function TransportIcon({ name }: { name: 'previous' | 'play' | 'pause' | 'next' | 'up' | 'down' | 'remove' | 'close' | 'open' }) {
-  const paths = {
-    previous: <path d='M6 5v14M18 6l-9 6 9 6z' />,
-    play: <path d='M8 5l11 7-11 7z' />,
-    pause: <path d='M7 5h4v14H7zm6 0h4v14h-4z' />,
-    next: <path d='M18 5v14M6 6l9 6-9 6z' />,
-    up: <path d='M12 18V6m-6 6 6-6 6 6' />,
-    down: <path d='M12 6v12m-6-6 6 6 6-6' />,
-    remove: <path d='M6 6l12 12M18 6L6 18' />,
-    close: <path d='M6 14l6-6 6 6' />,
-    open: <path d='M6 10l6 6 6-6' />
-  }
-  return <svg viewBox='0 0 24 24' width='18' height='18' aria-hidden='true' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round'>{paths[name]}</svg>
+export function Landscape() {
+  const queue = usePlaybackSelector(selectQueue)
+  const active = usePlaybackSelector(selectActive)
+  const runtime = usePlaybackRuntimeStatus()
+  const mobile = useSyncExternalStore(subscribeMobile, getMobile, getServerMobile)
+  const [expanded, setExpanded] = useState(false)
+  const dockRef = useRef<HTMLElement>(null)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const panelRef = useRef<HTMLElement>(null)
+  const openerRef = useRef<HTMLButtonElement>(null)
+  const visible = queue.length > 0 || active !== null
+  const close = useCallback(() => {
+    setExpanded(false)
+    requestAnimationFrame(() => {
+      const target = openerRef.current ?? document.querySelector<HTMLElement>('main a[href], main button:not(:disabled), nav a[href]') ?? document.querySelector<HTMLElement>('main')
+      if (target && !target.matches('a[href], button, input, select, textarea, [tabindex]')) target.setAttribute('tabindex', '-1')
+      target?.focus()
+    })
+  }, [])
+
+  useEffect(() => {
+    const dock = dockRef.current
+    if (!dock) return
+    const update = () => document.documentElement.style.setProperty('--playback-dock-height', `${dock.getBoundingClientRect().height}px`)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(dock)
+    return () => { observer.disconnect(); document.documentElement.style.removeProperty('--playback-dock-height') }
+  }, [visible])
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!expanded || !mobile || !dialog) return
+    dialog.showModal()
+    return () => { if (dialog.open) dialog.close() }
+  }, [expanded, mobile])
+
+  useEffect(() => {
+    if (!expanded || mobile) return
+    if (document.activeElement === openerRef.current || document.activeElement === document.body) panelRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const target = event.target
+      if (target instanceof Node && (panelRef.current?.contains(target) || dockRef.current?.contains(target))) {
+        event.preventDefault()
+        close()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [expanded, mobile, close])
+
+  return (
+    <>
+      <GlobalSpace />
+      {runtime === 'error' && !visible && <Status $standalone role="status">Player unavailable</Status>}
+      {expanded && (mobile ? <Sheet ref={dialogRef} aria-labelledby="player-heading" onCancel={event => { event.preventDefault(); close() }}><ExpandedContent close={close} /></Sheet> : <Panel ref={panelRef} aria-labelledby="player-heading"><ExpandedContent close={close} liveStatus={!visible} /></Panel>)}
+      {visible && <Dock ref={dockRef} aria-label="Playback controls"><DockInner><NowPlaying /><PlaybackStatus live={!expanded || !mobile} /><Transport /><Timeline /><VolumeControl /><IconButton ref={openerRef} type="button" title={expanded ? 'Close player' : 'Open player'} aria-label={expanded ? 'Close player' : 'Open player'} aria-expanded={expanded} onClick={() => expanded ? close() : setExpanded(true)}><TransportIcon name={expanded ? 'close' : 'open'} /></IconButton></DockInner></Dock>}
+    </>
+  )
 }
 
 export default function PersistentPlayer() {

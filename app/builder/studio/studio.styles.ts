@@ -18,7 +18,22 @@ export const Shell = styled.main`
   .collection-controls button { min-height: 44px; border: 1px solid var(--teal); border-radius: 3px; padding: 8px 12px; background: transparent; color: var(--teal); font-weight: 700; }
   .collection-controls span { color: #59604f; font-size: 0.76rem; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .album-workspace { display: grid; grid-template-columns: minmax(280px, 42%) minmax(0, 58%); gap: 36px; align-items: start; }
+  .cover-column { position: sticky; top: 96px; min-width: 0; }
+  .editor-column { min-width: 0; }
+  .artwork-presets { margin: 18px 0 8px; border: 0; padding: 0; }
+  .artwork-presets legend { margin-bottom: 8px; color: #536039; font: 700 0.7rem/1.2 ui-monospace, monospace; }
+  .artwork-presets div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .artwork-presets button { min-height: 44px; border: 1px solid #aaa98e; border-radius: 3px; background: #fffdf5; color: var(--teal); text-transform: capitalize; }
+  .artwork-presets button[aria-pressed='true'] { border: 2px solid var(--orange); background: #eee8d2; }
+  .artwork-advanced { border-top: 1px solid #c9c7af; margin-top: 10px; padding-top: 8px; }
+  .artwork-advanced summary { min-height: 44px; display: flex; align-items: center; color: var(--teal); font-weight: 700; cursor: pointer; }
+  .artwork-advanced label { display: grid; gap: 5px; margin-top: 8px; color: #536039; font-size: 0.78rem; }
+  .artwork-advanced select, .artwork-advanced input { min-height: 44px; border: 1px solid #aaa98e; border-radius: 3px; background: #fffdf5; color: var(--ink); }
+  .artwork-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .artwork-actions button, .programme-button { min-height: 44px; border: 1px solid var(--teal); border-radius: 3px; padding: 8px 12px; background: transparent; color: var(--teal); font-weight: 700; }
   @media (max-width: 650px) { padding: 32px 16px 110px; }
+  @media (max-width: 850px) { .album-workspace { grid-template-columns: 1fr; } .cover-column { position: static; width: min(520px, 100%); margin: auto; } }
 `
 
 export const Label = styled.p`
